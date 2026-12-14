@@ -239,6 +239,13 @@
 			"requires": [],
 			"conflicts": []
 		},
+		"ui-image-paste": {
+			"displayName": "Pasted Image Placeholders",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
 		"ui-message-history": {
 			"displayName": "Message History",
 			"pack": "core",

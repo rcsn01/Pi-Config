@@ -13,6 +13,7 @@ import {
 import {
 	createSessionEditorLifetime,
 	getEditorInputHandler,
+	getEditorInsertTransformer,
 	getModelCommandHandler,
 	ModelCommandRoutingEditor,
 	parseModelCommand,
@@ -206,6 +207,34 @@ describe("editor input handler lifetime", () => {
 
 		secondLifetime.dispose();
 		expect(getEditorInputHandler()).toBeUndefined();
+	});
+});
+
+describe("editor insert transformer", () => {
+	it("is installed for the session and removed by its owner, not by stale cleanup", () => {
+		const harness = createHarness();
+		const first = (text: string) => `first:${text}`;
+		const second = (text: string) => `second:${text}`;
+		const firstLifetime = harness.createLifetime();
+		const secondLifetime = harness.createLifetime();
+		firstLifetime.install(harness.event, harness.ctx, { id: "first", insertTextTransformer: first });
+		expect(getEditorInsertTransformer()).toBe(first);
+		secondLifetime.install(harness.event, harness.ctx, { id: "second", insertTextTransformer: second });
+
+		firstLifetime.dispose();
+		expect(getEditorInsertTransformer()).toBe(second);
+		secondLifetime.dispose();
+		expect(getEditorInsertTransformer()).toBeUndefined();
+	});
+
+	it("rewrites programmatic insertions in the routing editor", () => {
+		const harness = createHarness();
+		const editor = new ModelCommandRoutingEditor(stubTui(), stubTheme(), createKeybindings());
+		editor.insertTextAtCursor("plain ");
+		harness.install({ id: "images", insertTextTransformer: (text) => text === "/tmp/x.png" ? "[image #1]" : text });
+		editor.insertTextAtCursor("/tmp/x.png");
+		editor.insertTextAtCursor(" tail");
+		expect(editor.getText()).toBe("plain [image #1] tail");
 	});
 });
 

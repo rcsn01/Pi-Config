@@ -34,6 +34,11 @@
  *   history bindings, Ctrl+C) before delegating to this base class, so the
  *   hook only sees inputs the subclass delegates; it is not a universal
  *   preprocessor.
+ * - Insert transformation: one optional `EditorInsertTransformer` lives in
+ *   the same registry. `ModelCommandRoutingEditor.insertTextAtCursor` passes
+ *   programmatic insertions through it. Pi inserts clipboard pastes (copied
+ *   file paths, pasted-image temp paths, text) this way; ui-image-paste uses
+ *   it to replace pasted-image paths with `[image #N]` placeholders.
  *
  * The only remaining external editor swap is the synchronous Plan Review
  * command bridge: it installs and restores the slot around a single
@@ -65,6 +70,12 @@ export type ModelCommandHandler = (args: string) => Promise<void>;
  */
 export type EditorInputHandler = (data: string, editor: EditorComponent) => boolean;
 
+/**
+ * Rewrites text inserted programmatically at the editor cursor (Pi's
+ * clipboard paste path). Return the text to insert instead.
+ */
+export type EditorInsertTransformer = (text: string) => string;
+
 /** Parse a standalone, single-line /model invocation without rewriting it. */
 export function parseModelCommand(text: string): string | undefined {
 	const command = text.trim();
@@ -87,6 +98,7 @@ export interface SessionEditorContribution {
 	};
 	modelCommandHandler?: ModelCommandHandler;
 	editorInputHandler?: EditorInputHandler;
+	insertTextTransformer?: EditorInsertTransformer;
 }
 
 export interface SessionEditorLifetime {
@@ -121,6 +133,8 @@ interface EditorSlotRegistry {
 	modelCommandHandlerEntry?: HandlerEntry<ModelCommandHandler>;
 	editorInputHandler?: EditorInputHandler;
 	editorInputHandlerEntry?: HandlerEntry<EditorInputHandler>;
+	insertTextTransformer?: EditorInsertTransformer;
+	insertTextTransformerEntry?: HandlerEntry<EditorInsertTransformer>;
 	contributions: Map<string, ContributionEntry>;
 	nextOrder: number;
 	flushTimer?: ReturnType<typeof setTimeout>;
@@ -141,6 +155,10 @@ export function getModelCommandHandler(): ModelCommandHandler | undefined {
 
 export function getEditorInputHandler(): EditorInputHandler | undefined {
 	return getRegistry().editorInputHandler;
+}
+
+export function getEditorInsertTransformer(): EditorInsertTransformer | undefined {
+	return getRegistry().insertTextTransformer;
 }
 
 // -------------------------------------------------------- wave coordination ---
@@ -211,6 +229,8 @@ function establishSessionWave(sessionToken: SessionStartEvent): EditorSlotRegist
 	registry.modelCommandHandlerEntry = undefined;
 	registry.editorInputHandler = undefined;
 	registry.editorInputHandlerEntry = undefined;
+	registry.insertTextTransformer = undefined;
+	registry.insertTextTransformerEntry = undefined;
 	registry.activeSessionToken = sessionToken;
 	return registry;
 }
@@ -221,6 +241,7 @@ interface OwnedRegistration {
 	editor?: ContributionEntry;
 	modelCommandHandler?: HandlerEntry<ModelCommandHandler>;
 	editorInputHandler?: HandlerEntry<EditorInputHandler>;
+	insertTextTransformer?: HandlerEntry<EditorInsertTransformer>;
 }
 
 function detachModelHandler(entry: HandlerEntry<ModelCommandHandler>): void {
@@ -237,6 +258,13 @@ function detachEditorInputHandler(entry: HandlerEntry<EditorInputHandler>): void
 	if (registry.editorInputHandler === entry.handler) registry.editorInputHandler = undefined;
 }
 
+function detachInsertTransformer(entry: HandlerEntry<EditorInsertTransformer>): void {
+	const registry = getRegistry();
+	if (registry.insertTextTransformerEntry !== entry) return;
+	registry.insertTextTransformerEntry = undefined;
+	if (registry.insertTextTransformer === entry.handler) registry.insertTextTransformer = undefined;
+}
+
 function detachHandlerForId(id: string): void {
 	const registry = getRegistry();
 	if (registry.modelCommandHandlerEntry?.registrationId === id) {
@@ -244,6 +272,9 @@ function detachHandlerForId(id: string): void {
 	}
 	if (registry.editorInputHandlerEntry?.registrationId === id) {
 		detachEditorInputHandler(registry.editorInputHandlerEntry);
+	}
+	if (registry.insertTextTransformerEntry?.registrationId === id) {
+		detachInsertTransformer(registry.insertTextTransformerEntry);
 	}
 }
 
@@ -261,6 +292,7 @@ function removeForReplacement(
 	const removedEditors: ContributionEntry[] = [];
 	if (previous?.modelCommandHandler) detachModelHandler(previous.modelCommandHandler);
 	if (previous?.editorInputHandler) detachEditorInputHandler(previous.editorInputHandler);
+	if (previous?.insertTextTransformer) detachInsertTransformer(previous.insertTextTransformer);
 	if (previous?.editor && detachEditorContribution(previous.editor)) {
 		removedEditors.push(previous.editor);
 	}
@@ -294,6 +326,7 @@ function reconcileEditorRemoval(entry: ContributionEntry): void {
 function disposeOwnedRegistration(owned: OwnedRegistration): void {
 	if (owned.modelCommandHandler) detachModelHandler(owned.modelCommandHandler);
 	if (owned.editorInputHandler) detachEditorInputHandler(owned.editorInputHandler);
+	if (owned.insertTextTransformer) detachInsertTransformer(owned.insertTextTransformer);
 	if (!owned.editor) return;
 
 	const removed = detachEditorContribution(owned.editor);
@@ -302,7 +335,7 @@ function disposeOwnedRegistration(owned: OwnedRegistration): void {
 	reconcileEditorRemoval(owned.editor);
 }
 
-/** Own one adapter's Session editor, model-handler, and input-handler registration. */
+/** Own one adapter's Session editor, model-handler, input-handler, and insert-transformer registration. */
 export function createSessionEditorLifetime(
 	pi: Pick<ExtensionAPI, "on">,
 ): SessionEditorLifetime {
@@ -317,7 +350,12 @@ export function createSessionEditorLifetime(
 	pi.on("session_shutdown", dispose);
 	return {
 		install(event, ctx, contribution) {
-			if (!contribution.editor && !contribution.modelCommandHandler && !contribution.editorInputHandler) {
+			if (
+				!contribution.editor &&
+				!contribution.modelCommandHandler &&
+				!contribution.editorInputHandler &&
+				!contribution.insertTextTransformer
+			) {
 				throw new TypeError("SessionEditorLifetime.install() requires an Editor or handler contribution");
 			}
 			const previous = current;
@@ -350,6 +388,13 @@ export function createSessionEditorLifetime(
 					sessionToken: event,
 				}
 				: undefined;
+			const insertTextTransformer = contribution.insertTextTransformer
+				? {
+					registrationId: contribution.id,
+					handler: contribution.insertTextTransformer,
+					sessionToken: event,
+				}
+				: undefined;
 
 			if (editor) registry.contributions.set(contribution.id, editor);
 			if (modelCommandHandler) {
@@ -360,12 +405,17 @@ export function createSessionEditorLifetime(
 				registry.editorInputHandler = editorInputHandler.handler;
 				registry.editorInputHandlerEntry = editorInputHandler;
 			}
+			if (insertTextTransformer) {
+				registry.insertTextTransformer = insertTextTransformer.handler;
+				registry.insertTextTransformerEntry = insertTextTransformer;
+			}
 			current = {
 				id: contribution.id,
 				sessionToken: event,
 				editor,
 				modelCommandHandler,
 				editorInputHandler,
+				insertTextTransformer,
 			};
 
 			if (editor) {
@@ -418,5 +468,9 @@ export class ModelCommandRoutingEditor extends CustomEditor {
 			}
 		}
 		super.handleInput(data);
+	}
+
+	override insertTextAtCursor(text: string): void {
+		super.insertTextAtCursor(getEditorInsertTransformer()?.(text) ?? text);
 	}
 }
