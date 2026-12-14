@@ -253,6 +253,13 @@
 			"requires": [],
 			"conflicts": []
 		},
+		"ui-sticky-prompt": {
+			"displayName": "Sticky Prompt Header",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
 		"ui-steer-input": {
 			"displayName": "Steer Input Editor",
 			"pack": "editor",
