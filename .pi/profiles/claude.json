@@ -4,7 +4,7 @@
       "normal": {
         "provider": "anthropic",
         "modelId": "claude-opus-5-5",
-        "thinkingLevel": "medium",
+        "thinkingLevel": "high",
         "contextWindow": 500000
       },
       "plan": {
