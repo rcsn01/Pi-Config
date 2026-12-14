@@ -388,7 +388,7 @@ describe("guardian model command", () => {
 });
 
 describe("auto-review verdict wiring", () => {
-	it("builds Guardian evidence from the active branch's last three user turns", async () => {
+	it("builds Guardian evidence from every user message and the last three answered assistant turns", async () => {
 		mocked.runAutoReviewer.mockResolvedValue({ allowed: true, reason: "safe" });
 		const contextEntries = [
 			messageEntry("u0", userMessage("abandoned or old request")),
@@ -411,8 +411,8 @@ describe("auto-review verdict wiring", () => {
 
 		const request = mocked.runAutoReviewer.mock.calls[0]![0] as GuardianReviewRequest;
 		expect(request.conversation).toMatchObject({
-			omittedEarlierUserTurns: 1,
 			messages: [
+				{ role: "user", text: "abandoned or old request" },
 				{ role: "assistant", text: "old response" },
 				{ role: "user", text: "first retained request" },
 				{ role: "assistant", text: "proposal one" },
@@ -472,7 +472,7 @@ describe("auto-review verdict wiring", () => {
 			answers: [{ id: question.id, question: question.question, answer: "project", index: 1, notes: "Keep it in the repository." }],
 			outcome: "completed",
 		}]);
-		expect(request.conversation.messages).toEqual([{ role: "user", text: "Write a report.", truncated: false }]);
+		expect(request.conversation.messages).toEqual([{ role: "user", text: "Write a report." }]);
 		expect(JSON.stringify(request)).not.toContain("opaque-ask-id");
 	});
 

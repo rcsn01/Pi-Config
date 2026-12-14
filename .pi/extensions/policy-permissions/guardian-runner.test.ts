@@ -110,7 +110,7 @@ function fakeSession(plan: FakeSessionPlan = {}) {
 
 function makeReviewRequest(title: string, description: string): GuardianReviewRequest {
 	return {
-		conversation: { messages: [], askUserInteractions: [], omittedEarlierUserTurns: 0, truncated: false },
+		conversation: { messages: [], askUserInteractions: [] },
 		action: { title, description, descriptionTruncated: false, triggers: ["dangerous"] },
 	};
 }

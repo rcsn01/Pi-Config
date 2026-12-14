@@ -1,15 +1,16 @@
 import type { GuardianTrigger } from "./policy-types.ts";
 
-const DEFAULT_MAX_USER_TURNS = 3;
-const DEFAULT_MAX_CHARACTERS = 16_000;
-
 export interface BoundedGuardianEvidence {
 	text: string;
 	truncated: boolean;
 }
 
-export interface GuardianConversationMessage extends BoundedGuardianEvidence {
+/** Assistant replies kept: the one each of the newest user messages answered. */
+const ANSWERED_ASSISTANT_TURNS = 3;
+
+export interface GuardianConversationMessage {
 	role: "user" | "assistant";
+	text: string;
 }
 
 export interface GuardianAskUserOption {
@@ -42,8 +43,6 @@ export interface GuardianAskUserInteraction {
 export interface GuardianConversationEvidence {
 	messages: GuardianConversationMessage[];
 	askUserInteractions: GuardianAskUserInteraction[];
-	omittedEarlierUserTurns: number;
-	truncated: boolean;
 }
 
 export interface GuardianSkillInvocation {
@@ -76,8 +75,6 @@ export interface GuardianReviewRequest {
 	readonly conversation: {
 		readonly messages: readonly Readonly<GuardianConversationMessage>[];
 		readonly askUserInteractions: readonly GuardianAskUserInteraction[];
-		readonly omittedEarlierUserTurns: number;
-		readonly truncated: boolean;
 	};
 	readonly invokedSkill?: Readonly<GuardianSkillInvocation>;
 	readonly action: {
@@ -121,46 +118,31 @@ function messageText(message: GuardianSourceMessage): string {
 		.join("\n");
 }
 
-function recentConversationMessages(
+/**
+ * Every user message, in order. Only the newest user messages also carry the
+ * assistant reply they answered, so terse approvals keep their referent.
+ */
+function conversationMessages(
 	messages: readonly GuardianSourceMessage[],
-	maxUserTurns: number,
-): {
-	messages: GuardianConversationMessage[];
-	firstRetainedUserIndex?: number;
-	newestRetainedUserMessage?: GuardianConversationMessage;
-	omittedEarlierUserTurns: number;
-} {
-	const userIndices = messages
-		.map((message, index) => message.role === "user" ? index : -1)
-		.filter((index) => index >= 0);
-	const selectedUserIndices = userIndices.slice(-maxUserTurns);
+	userIndices: readonly number[],
+): GuardianConversationMessage[] {
 	const selected: GuardianConversationMessage[] = [];
-	let newestRetainedUserMessage: GuardianConversationMessage | undefined;
-	const newestSelectedUserIndex = selectedUserIndices.at(-1);
-
-	for (const userIndex of selectedUserIndices) {
-		const previousUserIndex = [...userIndices].reverse().find((index) => index < userIndex) ?? -1;
-		for (let index = userIndex - 1; index > previousUserIndex; index--) {
-			const candidate = messages[index];
-			if (candidate?.role !== "assistant") continue;
-			const text = messageText(candidate);
-			if (text) selected.push({ role: "assistant", text, truncated: false });
-			break;
+	const firstAnsweredTurn = userIndices.length - ANSWERED_ASSISTANT_TURNS;
+	userIndices.forEach((userIndex, turn) => {
+		if (turn >= firstAnsweredTurn) {
+			const previousUserIndex = turn > 0 ? userIndices[turn - 1]! : -1;
+			for (let index = userIndex - 1; index > previousUserIndex; index--) {
+				const candidate = messages[index];
+				if (candidate?.role !== "assistant") continue;
+				const text = messageText(candidate);
+				if (text) selected.push({ role: "assistant", text });
+				break;
+			}
 		}
 		const text = messageText(messages[userIndex]!);
-		if (text) {
-			const userMessage = { role: "user" as const, text, truncated: false };
-			selected.push(userMessage);
-			if (userIndex === newestSelectedUserIndex) newestRetainedUserMessage = userMessage;
-		}
-	}
-
-	return {
-		messages: selected,
-		...(selectedUserIndices.length > 0 ? { firstRetainedUserIndex: selectedUserIndices[0] } : {}),
-		...(newestRetainedUserMessage ? { newestRetainedUserMessage } : {}),
-		omittedEarlierUserTurns: Math.max(0, userIndices.length - selectedUserIndices.length),
-	};
+		if (text) selected.push({ role: "user", text });
+	});
+	return selected;
 }
 
 const NONE_OF_THE_ABOVE = "None of the above";
@@ -168,11 +150,6 @@ const NONE_OF_THE_ABOVE = "None of the above";
 interface ToolCallCandidate {
 	index: number;
 	part: GuardianSourceToolCallPart;
-}
-
-interface PairedAskUserInteraction {
-	interaction: GuardianAskUserInteraction;
-	resultIndex: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -301,23 +278,23 @@ function validateNonErrorResult(
 
 function extractAskUserInteractions(
 	messages: readonly GuardianSourceMessage[],
-	firstRetainedUserIndex: number | undefined,
-): PairedAskUserInteraction[] {
-	if (firstRetainedUserIndex === undefined) return [];
+	firstUserIndex: number | undefined,
+): GuardianAskUserInteraction[] {
+	if (firstUserIndex === undefined) return [];
 	const candidates: ToolCallCandidate[] = [];
-	for (let index = firstRetainedUserIndex; index < messages.length; index++) {
+	for (let index = firstUserIndex; index < messages.length; index++) {
 		for (const part of toolCallParts(messages[index]!)) {
 			if (part.name === "ask_user") candidates.push({ index, part });
 		}
 	}
 
-	const paired: PairedAskUserInteraction[] = [];
+	const paired: Array<{ interaction: GuardianAskUserInteraction; resultIndex: number }> = [];
 	for (const candidate of candidates) {
 		const id = candidate.part.id;
 		if (typeof id !== "string" || !id.trim()) continue;
 		const matchingCalls: ToolCallCandidate[] = [];
 		const matchingResults: Array<{ index: number; message: GuardianSourceMessage }> = [];
-		for (let index = firstRetainedUserIndex; index < messages.length; index++) {
+		for (let index = firstUserIndex; index < messages.length; index++) {
 			const message = messages[index]!;
 			for (const part of toolCallParts(message)) {
 				if (part.id === id) matchingCalls.push({ index, part });
@@ -341,76 +318,28 @@ function extractAskUserInteractions(
 			: validateNonErrorResult(result, questions);
 		if (interaction) paired.push({ interaction, resultIndex });
 	}
-	return paired.sort((a, b) => b.resultIndex - a.resultIndex);
+	return paired
+		.sort((a, b) => a.resultIndex - b.resultIndex)
+		.map(({ interaction }) => interaction);
 }
 
 /**
- * Build a branch-projected authorization window. The newest user turn spends
- * the shared budget first; older turns and their preceding assistant replies
- * consume only what remains. Assistant prose after the newest user turn is
- * deliberately excluded because it cannot authorize its own tool call; paired
- * ask_user records are added as separate, validated evidence.
+ * Build authorization evidence from the active Session context: every user
+ * message since the session start (or since the latest compaction, whose
+ * summary is not user-authored), plus the assistant replies the newest three
+ * answered. Assistant prose after the newest user message is excluded because
+ * it cannot authorize its own tool call; paired ask_user records are added as
+ * separate, validated evidence.
  */
 export function buildGuardianConversationEvidence(
 	messages: readonly GuardianSourceMessage[],
-	options: { maxUserTurns?: number; maxCharacters?: number } = {},
 ): GuardianConversationEvidence {
-	const maxUserTurns = Math.max(1, options.maxUserTurns ?? DEFAULT_MAX_USER_TURNS);
-	const maxCharacters = Math.max(1, options.maxCharacters ?? DEFAULT_MAX_CHARACTERS);
-	const recent = recentConversationMessages(messages, maxUserTurns);
-	const candidateInteractions = extractAskUserInteractions(messages, recent.firstRetainedUserIndex)
-		.map(({ interaction }) => interaction);
-	const retainedByIndex = new Map<number, GuardianConversationMessage>();
-	const newestUserMessageIndex = recent.newestRetainedUserMessage
-		? recent.messages.indexOf(recent.newestRetainedUserMessage)
-		: -1;
-
-	let remaining = maxCharacters;
-	let budgetTruncated = false;
-	if (newestUserMessageIndex >= 0) {
-		const bounded = boundGuardianEvidence(recent.messages[newestUserMessageIndex]!.text, remaining);
-		retainedByIndex.set(newestUserMessageIndex, { role: "user", ...bounded });
-		remaining -= bounded.text.length;
-		budgetTruncated ||= bounded.truncated;
-	}
-
-	const askUserInteractions: GuardianAskUserInteraction[] = [];
-	for (const interaction of candidateInteractions) {
-		const interactionLength = JSON.stringify(interaction).length;
-		if (interactionLength > remaining) {
-			budgetTruncated = true;
-			break;
-		}
-		askUserInteractions.push(interaction);
-		remaining -= interactionLength;
-	}
-
-	for (let index = recent.messages.length - 1; index >= 0; index--) {
-		if (index === newestUserMessageIndex) continue;
-		const message = recent.messages[index]!;
-		if (remaining <= 0) {
-			budgetTruncated = true;
-			break;
-		}
-		const bounded = boundGuardianEvidence(message.text, remaining);
-		retainedByIndex.set(index, { role: message.role, ...bounded });
-		remaining -= bounded.text.length;
-		if (bounded.truncated) {
-			budgetTruncated = true;
-			break;
-		}
-	}
-
-	const retained = recent.messages.flatMap((_message, index) => {
-		const message = retainedByIndex.get(index);
-		return message ? [message] : [];
-	});
-	const omittedByBudget = retained.length < recent.messages.length || askUserInteractions.length < candidateInteractions.length;
+	const userIndices = messages
+		.map((message, index) => message.role === "user" ? index : -1)
+		.filter((index) => index >= 0);
 	return {
-		messages: retained,
-		askUserInteractions,
-		omittedEarlierUserTurns: recent.omittedEarlierUserTurns,
-		truncated: budgetTruncated || omittedByBudget,
+		messages: conversationMessages(messages, userIndices),
+		askUserInteractions: extractAskUserInteractions(messages, userIndices[0]),
 	};
 }
 
@@ -424,7 +353,6 @@ export function buildGuardianReviewRequest(
 			messages: context.conversation.messages.map((message) => ({
 				role: message.role,
 				text: message.text,
-				truncated: message.truncated,
 			})),
 			askUserInteractions: context.conversation.askUserInteractions.map((interaction) => ({
 				questions: interaction.questions.map((question) => ({
@@ -446,8 +374,6 @@ export function buildGuardianReviewRequest(
 				})),
 				outcome: interaction.outcome,
 			})),
-			omittedEarlierUserTurns: context.conversation.omittedEarlierUserTurns,
-			truncated: context.conversation.truncated,
 		},
 		...(context.invokedSkill ? {
 			invokedSkill: {

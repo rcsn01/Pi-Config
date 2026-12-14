@@ -543,16 +543,17 @@ extension.
   and failed verdict retention are distinct causes; the user's confirmation,
   not Guardian, authorizes the action.
 - **Guardian evidence module** — the branch-aware module in
-  `policy-permissions/guardian-evidence.ts` that builds one bounded authorization
-  window from the active Session context: the last three user turns plus the
-  assistant turns they answer, excluding the current tool-calling assistant.
+  `policy-permissions/guardian-evidence.ts` that builds the authorization
+  evidence from the active Session context: every user message since the
+  session start or the latest compaction, plus the assistant turns the newest
+  three user messages answer, excluding the current tool-calling assistant.
   It carries explicit Skill-command provenance captured before expansion and
   builds a copied `GuardianReviewRequest` with the proposed action. The
   lifecycle sends that typed request through the adapters; the runner no longer
   receives a serialized evidence string.
 - **Guardian review request** — the semantic snapshot built by
   `buildGuardianReviewRequest` in `guardian-evidence.ts`. It contains the
-  bounded conversation window, optional explicit Skill provenance, and an
+  conversation evidence, optional explicit Skill provenance, and an
   action with one title, an 8,000-character-bounded description and truncation
   flag, and ordered `GuardianTrigger` values. It has no wire-format version or
   snake-case fields; `guardian-verdict.ts` converts it to the Guardian protocol.

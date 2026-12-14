@@ -56,12 +56,10 @@ function createHarness(options: {
 			guardianContext: {
 				conversation: {
 					messages: [
-						{ role: "assistant", text: "I will use curl", truncated: false },
-						{ role: "user", text: "install the package", truncated: false },
+						{ role: "assistant", text: "I will use curl" },
+					{ role: "user", text: "install the package" },
 					],
 					askUserInteractions: [],
-					omittedEarlierUserTurns: 0,
-					truncated: false,
 				},
 			},
 			hostContext: {},
@@ -209,12 +207,10 @@ describe("PermissionEnforcementLifecycle", () => {
 		expect(request).toEqual({
 			conversation: {
 				messages: [
-					{ role: "assistant", text: "I will use curl", truncated: false },
-					{ role: "user", text: "install the package", truncated: false },
+					{ role: "assistant", text: "I will use curl" },
+					{ role: "user", text: "install the package" },
 				],
 				askUserInteractions: [],
-				omittedEarlierUserTurns: 0,
-				truncated: false,
 			},
 			action: {
 				title: "Command Review",
