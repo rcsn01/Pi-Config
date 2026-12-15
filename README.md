@@ -18,6 +18,14 @@ pnpm typecheck
 pnpm test
 ```
 
+## Pi-Config updates
+
+`config-repo-update` fetches this repository's `origin` once on interactive or RPC startup, even when Pi is opened in another linked project. If the current Pi-Config branch is behind its origin upstream, it asks before applying a fast-forward update. Run `/update-repo` to check again. Up-to-date startup checks are quiet, and the extension never invokes the agent or adds conversation messages.
+
+Updates require a clean checkout, no unfinished Git operation, and no local commits diverging from origin. The extension never stashes, rebases, resets, or creates a merge commit. It rechecks the branch, commits, remote URL, and worktree after confirmation, then fast-forwards to the exact fetched commit you approved. A branch without an upstream uses its same-named origin branch. Detached HEADs and branches tracking other remotes are skipped. Git network operations have a 30-second timeout.
+
+After an update, run `/reload` to load changed Pi resources. Dependency changes may also require `pnpm install` in `.pi`. Automatic checks are skipped on reload, session switches, and print/JSON runs. Disable the extension with `/features disable config-repo-update` if you do not want startup fetches.
+
 ## Saved prompts
 
 The `config-prompts` extension loads Markdown files from `.pi/extensions/config-prompts/prompts/` and registers each one as `/prompt:<name>`. A file named `name.md` becomes `/prompt:name`; optional YAML `description` frontmatter supplies its autocomplete description. Submit the command to send its prompt to the agent.

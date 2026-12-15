@@ -310,6 +310,10 @@ extension.
   module owns filesystem inspection, directory moves, and partial outcomes. A
   toggle does not automatically add requirements or remove dependents.
 
+## Pi-Config updates
+
+- `config-repo-update` resolves its real source path to target this checkout, not the session project. It fetches origin once at interactive/RPC startup and supports `/update-repo` for manual checks. Only a clean, non-diverged branch with no unfinished Git operation gets a confirmation dialog. `git.ts` revalidates the approved branch, HEAD, origin URL, target commit, and checkout before applying the pinned fast-forward. No stash, rebase, reset, merge commit, model message, or automatic reload is used. Session shutdown aborts and drains active work. The extension catalog enables it by default.
+
 ## Skill management
 
 - **Skill update lifecycle**: the deep in-process module in `config-skill/` that

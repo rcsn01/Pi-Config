@@ -50,6 +50,13 @@
 			"requires": [],
 			"conflicts": []
 		},
+		"config-repo-update": {
+			"displayName": "Pi-Config Updates",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
 		"config-skill": {
 			"displayName": "Skill Updates",
 			"pack": "core",
