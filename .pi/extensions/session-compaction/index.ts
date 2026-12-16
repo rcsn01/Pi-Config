@@ -13,6 +13,7 @@ import {
 import { COMPACT_THRESHOLD, SEMANTIC_COMPACTION_FOCUS } from "../_shared/auto-compact.ts";
 import { createCacheAwareCompaction } from "../_shared/cache-aware-compaction.ts";
 import { isRecord, readSettingsDocument, writeSettingsDocument } from "../_shared/settings-document.ts";
+import { registerExpiryCompaction } from "./expiry-compaction.ts";
 
 /**
  * Claude/Codex-style auto-compaction.
@@ -27,7 +28,7 @@ const CONTINUE_MESSAGE = "Continue the task using the compacted context.";
 const CONTINUE_CUSTOM_TYPE = "auto-compact-continue";
 const COMPACTION_STATE_EVENT = "session-compaction:state";
 
-type CompactionSource = "turn_end" | "before_agent_start";
+type CompactionSource = "turn_end" | "before_agent_start" | "cache_expiry";
 
 // Canonical definition lives in _shared/auto-compact.ts; re-exported for this
 // module's existing consumers.
@@ -267,6 +268,29 @@ export default function autoCompactExtension(pi: ExtensionAPI): void {
 			});
 		});
 		compactionInProgress = false;
+	});
+
+	// Idle compaction just before the prompt cache expires, when it makes the
+	// next message cheaper. It never resumes a run.
+	registerExpiryCompaction(pi, {
+		isCompacting: () => compactionInProgress,
+		compact: (ctx, done) => {
+			compactionInProgress = true;
+			publishCompactionStart("cache_expiry", false);
+			ctx.compact({
+				customInstructions: SEMANTIC_COMPACTION_FOCUS,
+				onComplete: (result) => {
+					compactionInProgress = false;
+					publishCompactionFinish("cache_expiry", false);
+					done(result);
+				},
+				onError: (error) => {
+					compactionInProgress = false;
+					publishCompactionFinish("cache_expiry", false, error);
+					done(undefined, error);
+				},
+			});
+		},
 	});
 
 	// Cleanup: never carry in-memory compaction state across sessions.

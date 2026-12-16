@@ -270,6 +270,7 @@ describe("Goal lifecycle", () => {
 
 	it("rejects malformed compaction optional fields at the raw boundary", () => {
 		expect(isCompactionStateEvent({ inProgress: true, source: "turn_end", resumesRun: true })).toBe(true);
+		expect(isCompactionStateEvent({ inProgress: true, source: "cache_expiry", resumesRun: false })).toBe(true);
 		expect(isCompactionStateEvent({ inProgress: true, source: "turn_end", resumesRun: true, succeeded: undefined })).toBe(false);
 		expect(isCompactionStateEvent({ inProgress: false, source: "turn_end", resumesRun: false, error: 3 })).toBe(false);
 	});

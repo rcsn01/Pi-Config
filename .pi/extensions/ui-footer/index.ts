@@ -3,7 +3,8 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import * as path from "node:path";
 import { getStatusRegistry, type StatusPlacement, type StatusRegistry } from "../_shared/status-registry.ts";
 import { normalizeContextUsage } from "../_shared/usage.ts";
-import { formatRemaining, lastCacheTouchMs, promptCacheTtlMs } from "./cache-timer.ts";
+import { lastCacheTouchMs, promptCacheTtlMs } from "../_shared/prompt-cache.ts";
+import { formatRemaining } from "./cache-timer.ts";
 
 const CONTEXT_BAR_WIDTH = 10;
 const CACHE_WARNING_MS = 60_000;

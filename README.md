@@ -110,6 +110,14 @@ The opt-in `tools-advisor` extension lets the executor consult one stronger, rea
 
 Enabling advisor adds the `advisor` tool without rewriting the executor's system prompt. Each consultation makes a separate model request with an empty tool list. It receives a bounded copy of the effective conversation, including recent tool calls and results. When the selected model has a smaller context window, the oldest copied context is omitted first. Advice is experimental and remains disabled until configured in the `advisor` namespace of the active settings profile.
 
+## Compaction before the prompt cache expires
+
+When a session sits idle, `session-compaction` checks just before the prompt cache expires whether compacting now would make your next message cheaper. Compacting while the cache is warm costs a cached read of the context plus the summary. Without it, the next message rewrites the whole context to the cache at the full cache-write price. It compacts when `0.5 × saving − cost` is at least $0.05, where 0.5 is the assumed chance that you come back to the session. In practice that means contexts of a few hundred thousand tokens, not small ones.
+
+Pi's own idle cache warming runs first, so this happens only when the cache would really expire: after pi stops refreshing it or after its 30-minute idle limit. It waits while the agent runs, messages are queued, or a dialog is open. A notice shows the expected saving and the actual cost. If a compaction turns out not to have read the cache, the feature turns itself off for the rest of the session.
+
+To turn it off, set `"sessionCompaction": { "expiryCompaction": false }` in `.pi/settings.json`.
+
 ## Settings profiles
 
 Complete project settings profiles live at `.pi/profiles/<name>.json`. A profile is a full settings document: switching profiles replaces `.pi/settings.json` rather than merging keys from multiple files.

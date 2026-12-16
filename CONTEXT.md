@@ -52,6 +52,19 @@ extension.
   before provider conversion without changing the retained boundary or Session
   entries.
 
+- **Pre-expiry compaction** — `session-compaction/expiry-compaction.ts`. A
+  timer set to `lastCacheTouch + TTL − margin`, where the margin is half of
+  pi's cache-warming head start, so pi's refreshes always land first. A `warm`
+  cache-warming decision re-checks once the refresh should have landed. When
+  the timer fires in an idle session, `evaluateExpiryCompaction` compares the
+  compaction's cost with `RETURN_PROBABILITY` times the cheaper cache write on
+  the next message. Runs through `ctx.compact()`, so it uses Custom compaction,
+  and publishes `session-compaction:state` with source `cache_expiry` and
+  `resumesRun: false`. Off with `sessionCompaction.expiryCompaction: false`.
+- **Prompt cache helpers** — `_shared/prompt-cache.ts`: `lastCacheTouchMs` and
+  `promptCacheTtlMs`, shared by the ui-footer countdown and Pre-expiry
+  compaction.
+
 ## TUI editor slot
 
 - **Editor slot module** — the shared module in `_shared/editor-slot.ts` that

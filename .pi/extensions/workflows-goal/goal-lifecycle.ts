@@ -42,7 +42,7 @@ export const COMPACTION_STATE_EVENT = "session-compaction:state";
 
 export type CompactionStateEvent = {
 	inProgress: boolean;
-	source: "turn_end" | "before_agent_start";
+	source: "turn_end" | "before_agent_start" | "cache_expiry";
 	resumesRun: boolean;
 	succeeded?: boolean;
 	error?: string;
@@ -55,7 +55,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function isCompactionStateEvent(value: unknown): value is CompactionStateEvent {
 	if (!isRecord(value)) return false;
 	if (typeof value.inProgress !== "boolean") return false;
-	if (value.source !== "turn_end" && value.source !== "before_agent_start") return false;
+	if (value.source !== "turn_end" && value.source !== "before_agent_start" && value.source !== "cache_expiry") return false;
 	if (typeof value.resumesRun !== "boolean") return false;
 	if (Object.prototype.hasOwnProperty.call(value, "succeeded") && typeof value.succeeded !== "boolean") return false;
 	if (Object.prototype.hasOwnProperty.call(value, "error") && typeof value.error !== "string") return false;
