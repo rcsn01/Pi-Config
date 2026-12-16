@@ -12,8 +12,9 @@ extension.
   `branch_summary`, …). Carries `id`/`parentId` for the branch tree.
 - **Usage classifier** — the single walker (`classifySessionEntries` in
   `_shared/usage.ts`) that turns session entries into classified usage
-  entries. One rule; ui-footer, ui-context, and the telemetry-usage store
-  and payload consume it.
+  entries. One rule; ui-context and the telemetry-usage store and payload
+  consume it. ui-footer no longer shows usage totals; it shows context usage
+  and a prompt-cache countdown (`ui-footer/cache-timer.ts`).
 - **Classified usage entry** — one usage-bearing record: `{id, mode, model,
   input, output, cacheRead, cacheWrite, cost, turns}`.
 - **Mode** — the exclusive bucket a record belongs to: `main`, `plan`,
@@ -77,12 +78,25 @@ extension.
   placement, shared across extensions through a `Symbol.for` globalThis key
   because the extension loader gives each extension its own copy of shared
   modules. Setters declare at their own seam beside their `ctx.ui.setStatus`
-  calls; ui-footer renders order, style, and left/right placement from the
-  registry and keeps truncation and text sanitizing. Undeclared ids fall back
+  calls; ui-footer renders order, style, and placement from the registry
+  and keeps truncation and text sanitizing. Placement is `left`/`right` on
+  the extension status row, or `stats` for the right side of the
+  context/cache row (config-profiles, policy-permissions). Undeclared ids fall back
   to muted style and tail ordering. Adapters: config-profiles,
   policy-permissions, workflows-plan (`plan`, `plan-pending`, `plan-runtime`),
   workflows-engine, workflows-side-conversation, tools-advisor (right
   placement), telemetry-cache-effort, and tools-monitor.
+
+- **Profile model slot registry** — `_shared/profile-model-slots.ts`, built
+  like the status-line registry (`Symbol.for` globalThis key, re-declare
+  replaces). Each extension that stores a model in a Profile document
+  declares one slot per model: `describe(document)` for a one-line summary
+  and `edit(ctx, settingsPath)` to run its own picker and save to any Profile
+  path. Adapters: ui-model-selector (`main`, `plan`), tools-subagents
+  (`subagents`), tools-advisor (`advisor`), policy-permissions (`guardian`).
+  The `/profile` editor (`e` on a profile) lists the slots; editing the
+  session's own Profile ends with a `reapply-active` Profile transition
+  (apply model, reload).
 
 ## Telemetry dashboards
 

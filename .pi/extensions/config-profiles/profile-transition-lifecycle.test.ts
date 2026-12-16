@@ -7,6 +7,7 @@ import {
 	createAndActivateProfile,
 	createProfileTransitionLifecycle,
 	deleteActiveProfile,
+	reapplyActiveProfile,
 	switchProfile,
 	type ProfileTransitionLifecycleAdapter,
 	type ProfileTransitionNotice,
@@ -96,6 +97,21 @@ describe("ProfileTransitionLifecycle", () => {
 			activeProfile: "focused",
 			modelApplication: { kind: "applied", selection },
 		});
+	});
+
+	it("re-applies an edited session profile without switching or publishing", async () => {
+		const harness = createHarness({ currentModelKey: "ollama/model" });
+		const request = reapplyActiveProfile("focused");
+		const outcome = await harness.lifecycle.transition(request);
+
+		expect(harness.calls).toEqual([
+			"read:focused",
+			"read:focused",
+			"apply-model",
+			"notice:active-profile-reapplied",
+			"reload",
+		]);
+		expect(outcome.activeProfile).toBe("focused");
 	});
 
 	it("holds the profile-model-application marker while the model applies", async () => {

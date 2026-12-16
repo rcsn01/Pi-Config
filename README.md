@@ -116,8 +116,10 @@ Complete project settings profiles live at `.pi/profiles/<name>.json`. A profile
 
 Use:
 
-- `/profile` to choose a profile interactively.
+- `/profile` to choose a profile interactively. Press `e` on a profile to edit its models.
 - `/profile <name>` to switch directly.
+
+The `e` page lists every model the profile stores: Main, Plan, Subagents, Advisor, and Guardian. Choosing a row opens the same picker as `/model`, `/subagents`, `/advisor`, or `/guardian`, and saves the result to that profile's file. Editing the Advisor model does not turn it on or off; use `/advisor on|off` for that. Edits to the profile the session is using take effect when you close the page: Pi reloads once, applies the new Main or Plan model, and keeps the conversation. Editing another profile only changes its file. A row appears only when the extension that owns it is enabled.
 
 To create a profile, copy an existing file in `.pi/profiles`, rename the copy, and edit its settings. Edit the active profile through `.pi/settings.json`; changes made there—including changes from `/model`, `/subagents`, and `/settings`—are automatically written back to the active profile. Inactive profile files may be edited directly.
 

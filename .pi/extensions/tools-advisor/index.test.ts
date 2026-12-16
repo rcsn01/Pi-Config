@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentTools, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getStatusRegistry } from "../_shared/status-registry.ts";
+import { getProfileModelSlotRegistry } from "../_shared/profile-model-slots.ts";
 import advisorExtension, {
 	createAdvisorExtension,
 	formatAdvisorStatus,
@@ -145,6 +146,21 @@ describe("advisor extension", () => {
 		createAdvisorExtension({ settingsPath })(harness.pi);
 		await harness.handlers.get("session_start")({ reason: "startup" }, harness.ctx);
 		expect(harness.getActiveTools()).toContain("advisor");
+	});
+
+	it("declares a Profile model slot that edits model and thinking without enabling the advisor", async () => {
+		const path = settingsFile({ other: { keep: true }, advisor: { enabled: false, model: "openai/old", maxTokens: 2048 } });
+		const harness = makePi({ settingsPath: path, customResults: ["anthropic/strong"] });
+		createAdvisorExtension({ settingsPath: path })(harness.pi);
+		const slot = getProfileModelSlotRegistry().slots().find((entry) => entry.id === "advisor")!;
+		expect(slot.describe(JSON.parse(readFileSync(path, "utf8")))).toBe("openai/old (off)");
+
+		await slot.edit(harness.ctx, path);
+
+		const saved = JSON.parse(readFileSync(path, "utf8"));
+		expect(saved.other).toEqual({ keep: true });
+		expect(saved.advisor).toEqual({ enabled: false, model: "anthropic/strong", thinkingLevel: "medium", maxTokens: 2048 });
+		expect(slot.describe(saved)).toBe("anthropic/strong · medium (off)");
 	});
 
 	it("picks only model and thinking, then writes the compact settings shape", async () => {

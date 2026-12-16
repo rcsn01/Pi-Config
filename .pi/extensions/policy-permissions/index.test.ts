@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getStatusRegistry } from "../_shared/status-registry.ts";
+import { getProfileModelSlotRegistry } from "../_shared/profile-model-slots.ts";
 import safetyPermissions, { createSafetyPermissionsExtension } from "./index.ts";
 import { saveModeToFile } from "./mode-store.ts";
 import type { ApprovalMode } from "./mode-registry.ts";
@@ -122,11 +123,22 @@ function seedMode(harness: ReturnType<typeof createHarness>, mode: ApprovalMode)
 }
 
 describe("safety permission status", () => {
+	it("declares the Guardian Profile model slot", () => {
+		createHarness();
+		const slot = getProfileModelSlotRegistry().slots().find((entry) => entry.id === "guardian")!;
+		expect(slot.label).toBe("Guardian");
+		expect(slot.describe({})).toBe("not set");
+		expect(slot.describe({
+			guardian: { provider: "anthropic", modelId: "claude-sonnet-5-5", thinkingLevel: "high", contextWindow: 250000 },
+		})).toBe("anthropic/claude-sonnet-5-5 · high · 250K");
+	});
+
 	it("declares the approval-mode status", () => {
 		expect(getStatusRegistry().declarations()).toContainEqual({
 			id: "approval-mode",
 			style: "muted",
 			order: 20,
+			placement: "stats",
 		});
 	});
 

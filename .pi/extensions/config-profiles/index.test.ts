@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { piConfigPath } from "../_shared/pi-config.ts";
 import { getStatusRegistry } from "../_shared/status-registry.ts";
 import { registerSessionProfileBinding } from "../_shared/session-profile-binding.ts";
+import { declareProfileModelSlot } from "../_shared/profile-model-slots.ts";
 import { createConfigProfilesExtension } from "./index.ts";
+
+const selectScreen = vi.hoisted(() => ({ pick: vi.fn() }));
+vi.mock("../_shared/select-screen.ts", () => ({ pickSelectScreen: selectScreen.pick }));
 import { createProfileStore, type ProfileStore } from "./profile-store.ts";
 
 interface HarnessOptions {
@@ -171,6 +175,7 @@ describe("config profiles extension", () => {
 			id: "profile",
 			style: "muted",
 			order: 10,
+			placement: "stats",
 		});
 	});
 
@@ -772,5 +777,116 @@ describe("config profiles extension", () => {
 		expect(harness.readProfile).not.toHaveBeenCalled();
 		expect(harness.setModel).not.toHaveBeenCalled();
 		expect(harness.reload).not.toHaveBeenCalled();
+	});
+});
+
+describe("profile model editor", () => {
+	const keybindings = {
+		matches: (data: string, id: string) => ({ k: "tui.select.up", j: "tui.select.down" } as Record<string, string>)[data] === id,
+		getKeys: () => [],
+	};
+
+	/** Drive the TUI profile list: press each key in order on the rendered component. */
+	function pressInProfileList(harness: ReturnType<typeof createHarness>, keys: string[]) {
+		(harness.ctx.ui as any).custom = vi.fn((builder: any) => new Promise((resolve) => {
+			const component = builder({ requestRender: vi.fn() }, { fg: (_color: string, text: string) => text }, keybindings, resolve);
+			for (const key of keys) component.handleInput(key);
+		}));
+	}
+
+	function declareTestSlot(document: Record<string, unknown>) {
+		const edit = vi.fn(async () => {
+			document.edited = true;
+		});
+		declareProfileModelSlot({
+			id: "test-slot",
+			label: "Test",
+			order: 0,
+			describe: (current) => (current.edited ? "edited" : "original"),
+			edit,
+		});
+		return edit;
+	}
+
+	afterEach(() => selectScreen.pick.mockReset());
+
+	it("opens the editor with e, saves the edit, and reloads once for the session profile", async () => {
+		const document: Record<string, unknown> = {};
+		const harness = createHarness({
+			active: "focused",
+			branchEntries: [{ type: "custom", customType: "configProfiles", data: { active: "focused" } }],
+			readProfileDocument: document,
+		});
+		const edit = declareTestSlot(document);
+		pressInProfileList(harness, ["e"]);
+		selectScreen.pick.mockResolvedValueOnce("test-slot").mockResolvedValueOnce(undefined);
+
+		await harness.runProfileCommand("");
+
+		const firstScreen = selectScreen.pick.mock.calls[0]?.[1];
+		expect(firstScreen.title).toBe('Edit profile "focused"');
+		expect(firstScreen.items).toContainEqual({ value: "test-slot", label: "Test", description: "original" });
+		expect(edit).toHaveBeenCalledWith(harness.ctx, harness.store.profilePath("focused"));
+		expect(selectScreen.pick.mock.calls[1]?.[1].items).toContainEqual({ value: "test-slot", label: "Test", description: "edited" });
+		expect(harness.switchProfile).not.toHaveBeenCalled();
+		expect(harness.reload).toHaveBeenCalledTimes(1);
+		expect(harness.notify).toHaveBeenCalledWith('Saved profile "focused". Reloading…', "info");
+	});
+
+	it("edits another profile without reloading the session", async () => {
+		const document: Record<string, unknown> = {};
+		const harness = createHarness({
+			active: "focused",
+			branchEntries: [{ type: "custom", customType: "configProfiles", data: { active: "focused" } }],
+			readProfileDocument: document,
+		});
+		const edit = declareTestSlot(document);
+		pressInProfileList(harness, ["k", "e"]);
+		selectScreen.pick.mockResolvedValueOnce("test-slot").mockResolvedValueOnce(undefined);
+
+		await harness.runProfileCommand("");
+
+		expect(edit).toHaveBeenCalledWith(harness.ctx, harness.store.profilePath("default"));
+		expect(harness.reload).not.toHaveBeenCalled();
+	});
+
+	it("does not reload when the editor closes without changes", async () => {
+		const harness = createHarness({
+			active: "focused",
+			branchEntries: [{ type: "custom", customType: "configProfiles", data: { active: "focused" } }],
+			readProfileDocument: {},
+		});
+		declareTestSlot({});
+		pressInProfileList(harness, ["e"]);
+		selectScreen.pick.mockResolvedValueOnce(undefined);
+
+		await harness.runProfileCommand("");
+
+		expect(selectScreen.pick).toHaveBeenCalledTimes(1);
+		expect(harness.reload).not.toHaveBeenCalled();
+	});
+
+	it("ignores e on the add and delete rows", async () => {
+		const harness = createHarness({ active: "default", profiles: ["default"] });
+		declareTestSlot({});
+		// Cursor starts on "default"; move to "Add profile" and press e, then
+		// leave the list with the j/k keys only (no confirm) so it never resolves.
+		let resolved = false;
+		(harness.ctx.ui as any).custom = vi.fn((builder: any) => new Promise((resolve) => {
+			const component = builder({ requestRender: vi.fn() }, { fg: (_color: string, text: string) => text }, keybindings, (value: unknown) => {
+				resolved = true;
+				resolve(value);
+			});
+			component.handleInput("j");
+			component.handleInput("e");
+			expect(resolved).toBe(false);
+			component.handleInput("k");
+			component.handleInput("e");
+		}));
+		selectScreen.pick.mockResolvedValueOnce(undefined);
+
+		await harness.runProfileCommand("");
+
+		expect(selectScreen.pick.mock.calls[0]?.[1].title).toBe('Edit profile "default"');
 	});
 });

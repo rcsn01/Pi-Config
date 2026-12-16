@@ -25,6 +25,22 @@ export interface GuiOptionListRequest<T extends string = string> {
 	options: Array<GuiOptionListOption<T>>;
 }
 
+/** A printable key that picks the highlighted option for a caller-defined action. */
+export interface GuiOptionKeyAction<T extends string = string> {
+	/** One printable character, e.g. "e". */
+	key: string;
+	/** Hint text, e.g. "edit". */
+	description: string;
+	/** Options the key applies to; it is ignored on other rows. Defaults to all. */
+	appliesTo?: (value: T) => boolean;
+}
+
+/** The chosen option and, when an action key picked it, that key. */
+export interface GuiOptionChoice<T extends string = string> {
+	value: T;
+	key?: string;
+}
+
 type UiContext = Pick<ExtensionContext, "hasUI" | "mode" | "ui">;
 
 function fallbackLabel(option: GuiOptionListOption): string {
@@ -45,16 +61,17 @@ function splitMessage(message: string | undefined): string[] {
 function requestCustomSingleChoice<T extends string>(
 	ctx: UiContext,
 	request: Omit<GuiOptionListRequest<T>, "selectionMode">,
-): Promise<T | undefined> | undefined {
+	keyActions: readonly GuiOptionKeyAction<T>[] = [],
+): Promise<GuiOptionChoice<T> | undefined> | undefined {
 	const custom = ctx.ui.custom;
 	if (
 		!ctx.hasUI
 		|| ctx.mode !== "tui"
 		|| typeof custom !== "function"
-		|| !request.options.some((option) => option.spacerBefore)
+		|| (!request.options.some((option) => option.spacerBefore) && keyActions.length === 0)
 	) return undefined;
 
-	return custom<T | undefined>((tui, theme, keybindings, done) => {
+	return custom<GuiOptionChoice<T> | undefined>((tui, theme, keybindings, done) => {
 		const options = request.options.filter((option) => !option.disabled);
 		let cursor = Math.max(0, options.findIndex((option) => option.checked));
 		let scroll = 0;
@@ -94,23 +111,29 @@ function requestCustomSingleChoice<T extends string>(
 					{ keybindings: "tui.select.confirm", description: "select", fallback: "enter" },
 					{ keybindings: "tui.select.cancel", description: "cancel", fallback: "escape" },
 				]);
+				const actionHint = keyActions.map((action) => ` · ${action.key} ${action.description}`).join("");
 				const lines = renderSelectorFrame(theme, width, {
 					title: request.title,
 					subtitle: splitMessage(request.message),
 					body,
-					hint,
+					hint: `${hint}${actionHint}`,
 				});
 				cachedWidth = width;
 				cachedLines = lines;
 				return lines;
 			},
 			handleInput: (data: string) => {
+				const current = options[cursor];
 				if (keybindings.matches(data, "tui.select.up")) moveCursor(cursor - 1);
 				else if (keybindings.matches(data, "tui.select.down")) moveCursor(cursor + 1);
 				else if (matchesKey(data, Key.home)) moveCursor(0);
 				else if (matchesKey(data, Key.end)) moveCursor(options.length - 1);
-				else if (keybindings.matches(data, "tui.select.confirm")) done(options[cursor]?.value);
+				else if (keybindings.matches(data, "tui.select.confirm")) done(current ? { value: current.value } : undefined);
 				else if (keybindings.matches(data, "tui.select.cancel")) done(undefined);
+				else if (current) {
+					const action = keyActions.find((candidate) => candidate.key === data);
+					if (action && (action.appliesTo?.(current.value) ?? true)) done({ value: current.value, key: action.key });
+				}
 			},
 			invalidate,
 		};
@@ -216,7 +239,20 @@ export async function pickGuiOption<T extends string>(
 	ctx: UiContext,
 	request: Omit<GuiOptionListRequest<T>, "selectionMode">,
 ): Promise<T | undefined> {
-	const customSingleChoice = requestCustomSingleChoice(ctx, request);
+	return (await pickGuiOptionWithKeys(ctx, request, []))?.value;
+}
+
+/**
+ * Single choice where extra printable keys can also pick the highlighted
+ * option. Only the TUI list honors the keys; the plain select fallback
+ * returns choices without a key.
+ */
+export async function pickGuiOptionWithKeys<T extends string>(
+	ctx: UiContext,
+	request: Omit<GuiOptionListRequest<T>, "selectionMode">,
+	keyActions: readonly GuiOptionKeyAction<T>[],
+): Promise<GuiOptionChoice<T> | undefined> {
+	const customSingleChoice = requestCustomSingleChoice(ctx, request, keyActions);
 	if (customSingleChoice) return customSingleChoice;
 
 	const select = ctx.ui.select;
@@ -225,7 +261,8 @@ export async function pickGuiOption<T extends string>(
 	const labels = enabledOptions.map(fallbackLabel);
 	const choice = await select(request.title, labels);
 	if (!choice) return undefined;
-	return enabledOptions[labels.indexOf(choice)]?.value;
+	const value = enabledOptions[labels.indexOf(choice)]?.value;
+	return value === undefined ? undefined : { value };
 }
 
 export async function pickGuiOptions<T extends string>(

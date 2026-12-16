@@ -42,6 +42,7 @@ import {
 	saveGuardianSettings,
 	type GuardianSettings,
 } from "./guardian-settings.ts";
+import { declareGuardianProfileSlot } from "./guardian-profile-slot.ts";
 import { loadModeFromFile, saveModeToFile } from "./mode-store.ts";
 import { modeRequestMarker, modeStatusLabel } from "./mode-registry.ts";
 import {
@@ -58,7 +59,7 @@ export { parseGuardianDefinition, resolveGuardianPath };
 export type { GuardianDefinition } from "./guardian-runner.ts";
 
 const APPROVAL_MODE_STATUS_ID = "approval-mode";
-declareStatus({ id: APPROVAL_MODE_STATUS_ID, style: "muted", order: 20 });
+declareStatus({ id: APPROVAL_MODE_STATUS_ID, style: "muted", order: 20, placement: "stats" });
 
 const PERMISSION_MARKER_CUSTOM_TYPE = "permission-mode-marker";
 
@@ -102,6 +103,7 @@ function installSafetyPermissions(
 	pi: ExtensionAPI,
 	dependencies: SafetyPermissionsDependencies,
 ): void {
+	declareGuardianProfileSlot();
 	const settingsFilePath = dependencies.settingsPath ?? PROJECT_SETTINGS_PATH;
 	let guardianSettingsPath = settingsFilePath;
 	let guardianSettings: GuardianSettings | undefined;

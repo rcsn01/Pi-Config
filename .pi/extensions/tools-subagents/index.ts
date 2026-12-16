@@ -37,6 +37,7 @@ import {
 	type SubagentConfigStore,
 } from "./config.ts";
 import { createSubagentsCommand } from "./model-commands.ts";
+import { declareSubagentsProfileSlot } from "./profile-slot.ts";
 import { renderSubagentCall, renderSubagentResult } from "./progress-renderer.ts";
 import { createSubagentExecution } from "./subagent-execution.ts";
 import {
@@ -92,6 +93,7 @@ export function createSubagentsExtension(dependencies: SubagentsExtensionDepende
 			legacyConfigPath: LEGACY_CONFIG_PATH,
 		});
 		const childExecution = dependencies.childExecution ?? createSubagentChildExecution();
+		declareSubagentsProfileSlot({ registry, childExecution });
 		const execution = createSubagentExecution({ registry, config: configStore, childExecution });
 		const invocationAdapter = createSubagentInvocationAdapter({ batch: execution });
 		const notifications = backgroundNotifications(pi);

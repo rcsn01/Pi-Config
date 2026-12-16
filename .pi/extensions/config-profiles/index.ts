@@ -7,7 +7,9 @@ import {
 	CONFIG_PROFILES_ENTRY_TYPE,
 	sessionProfileName,
 } from "../_shared/profile-document.ts";
-import { pickGuiOption } from "../_shared/gui-option-list.ts";
+import { pickGuiOption, pickGuiOptionWithKeys } from "../_shared/gui-option-list.ts";
+import { getProfileModelSlotRegistry, type ProfileModelSlot } from "../_shared/profile-model-slots.ts";
+import { pickSelectScreen } from "../_shared/select-screen.ts";
 import { registerSessionProfileBinding, wireSessionProfileBinding } from "../_shared/session-profile-binding.ts";
 import { PROJECT_SETTINGS_PATH } from "../_shared/settings-document.ts";
 import { createProfileStore, type ProfileStore } from "./profile-store.ts";
@@ -15,6 +17,7 @@ import {
 	createAndActivateProfile,
 	createProfileTransitionLifecycle,
 	deleteActiveProfile,
+	reapplyActiveProfile,
 	switchProfile,
 	type ProfileTransitionLifecycleAdapter,
 	type ProfileTransitionNotice,
@@ -22,7 +25,7 @@ import {
 } from "./profile-transition-lifecycle.ts";
 
 const PROFILE_STATUS_ID = "profile";
-declareStatus({ id: PROFILE_STATUS_ID, style: "muted", order: 10 });
+declareStatus({ id: PROFILE_STATUS_ID, style: "muted", order: 10, placement: "stats" });
 
 export interface ConfigProfilesDependencies {
 	settingsPath?: string;
@@ -57,12 +60,24 @@ function renderProfileTransitionNotice(
 				`Deleted profile "${notice.name}". Switched to "${notice.replacement}". Reloading…`,
 				"info",
 			);
+			return;
+		case "active-profile-reapplied":
+			ctx.ui.notify(`Saved profile "${notice.name}". Reloading…`, "info");
 	}
 }
 
 const ADD_PROFILE_ACTION = "\u0000add-profile";
 const DELETE_PROFILE_ACTION = "\u0000delete-profile";
 const DEFAULT_PROFILE_NAME = "default";
+const EDIT_PROFILE_KEY = "e";
+
+function describeSlot(slot: ProfileModelSlot, document: Record<string, unknown>): string {
+	try {
+		return slot.describe(document);
+	} catch (error) {
+		return `invalid: ${errorMessage(error)}`;
+	}
+}
 
 function profileListMessage(store: ProfileStore, active: string | undefined): string {
 	const profiles = store.listProfiles();
@@ -213,6 +228,56 @@ export function createConfigProfilesExtension(dependencies: ConfigProfilesDepend
 			}
 		};
 
+		/**
+		 * List every declared model slot of one Profile and run the owning
+		 * extension's picker for the chosen row. Edits are saved as they are
+		 * made; edits to the session's own Profile reload Pi once on close.
+		 */
+		const editProfileModels = async (
+			name: string,
+			sessionCurrent: string | undefined,
+			ctx: ExtensionCommandContext,
+		): Promise<void> => {
+			const slots = getProfileModelSlotRegistry().slots();
+			if (slots.length === 0) {
+				ctx.ui.notify("No extension that stores profile models is loaded.", "warning");
+				return;
+			}
+			const settingsPath = store.profilePath(name);
+			const isSessionProfile = name === sessionCurrent;
+			let changed = false;
+			let lastSlot: string | undefined;
+			while (true) {
+				const document = store.readProfile(name);
+				const slotId = await pickSelectScreen(ctx, {
+					title: `Edit profile "${name}"`,
+					subtitle: isSessionProfile
+						? "Changes save immediately. Pi reloads when you close this page."
+						: "Changes save immediately.",
+					items: slots.map((slot) => ({
+						value: slot.id,
+						label: slot.label,
+						description: describeSlot(slot, document),
+					})),
+					currentValue: lastSlot,
+					columns: { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 16 },
+					confirmVerb: "select",
+					cancelVerb: "close",
+				});
+				const slot = slots.find((candidate) => candidate.id === slotId);
+				if (!slot) break;
+				lastSlot = slot.id;
+				const before = JSON.stringify(document);
+				try {
+					await slot.edit(ctx, settingsPath);
+				} catch (error) {
+					ctx.ui.notify(`Could not change the ${slot.label} model: ${errorMessage(error)}`, "error");
+				}
+				if (JSON.stringify(store.readProfile(name)) !== before) changed = true;
+			}
+			if (changed && isSessionProfile) await runProfileTransition(reapplyActiveProfile(name), ctx);
+		};
+
 		wireSessionProfileBinding(pi, profileInitialization, {
 			afterStop: (ctx) => {
 				if (!profileInitializationStarted && !profileInitializationDisposed) {
@@ -252,7 +317,7 @@ export function createConfigProfilesExtension(dependencies: ConfigProfilesDepend
 						}
 
 						const profiles = store.listProfiles();
-						const selected = await pickGuiOption(ctx, {
+						const choice = await pickGuiOptionWithKeys(ctx, {
 							title: "Select settings profile",
 							message: "Profiles replace the complete .pi/settings.json document.",
 							options: [
@@ -264,8 +329,21 @@ export function createConfigProfilesExtension(dependencies: ConfigProfilesDepend
 								{ label: "Add profile", value: ADD_PROFILE_ACTION, spacerBefore: profiles.length > 0 },
 								{ label: "Delete profile", value: DELETE_PROFILE_ACTION },
 							],
-						});
-						if (!selected) return;
+						}, [{
+							key: EDIT_PROFILE_KEY,
+							description: "edit models",
+							appliesTo: (value) => value !== ADD_PROFILE_ACTION && value !== DELETE_PROFILE_ACTION,
+						}]);
+						if (!choice) return;
+						const selected = choice.value;
+						if (choice.key === EDIT_PROFILE_KEY) {
+							try {
+								await editProfileModels(selected, sessionCurrent, ctx);
+							} catch (error) {
+								ctx.ui.notify(`Could not edit settings profile: ${errorMessage(error)}`, "error");
+							}
+							return;
+						}
 						if (selected === ADD_PROFILE_ACTION) {
 							await addProfile(sessionCurrent, ctx);
 							return;
