@@ -361,6 +361,57 @@ describe("classifyToolCall", () => {
 		it("emits an empty verdict for clean commands", () => {
 			expect(classify("bash", { command: "ls -la" }, "auto-review")).toEqual([]);
 		});
+
+		it("reviews a workspace write to a protected path and quotes the change", () => {
+			const input = { path: ".git/hooks/pre-commit", content: "exit 0" };
+			expect(classify("write", input, "auto-review")).toEqual([
+				{
+					kind: "ask",
+					channel: "guardian",
+					title: "Protected Path Write",
+					message: `Protected paths:\n- .git/hooks/pre-commit (git internals (hooks and config run code))\n\nChange: ${JSON.stringify(input)}`,
+					triggers: ["protected-path"],
+					denial: { title: "Protected Path", message: ".git/hooks/pre-commit" },
+					declinedReason: { kind: "fallback", reason: "Auto-review: protected path write blocked." },
+				},
+			]);
+		});
+
+		it("leaves ordinary workspace writes unreviewed", () => {
+			expect(classify("edit", { path: "src/index.ts", edits: [] }, "auto-review")).toEqual([]);
+		});
+
+		it("adds protected shell writes to the one command review", () => {
+			const steps = classify("bash", { command: "echo '{}' > .pi/settings.json" }, "auto-review");
+			expect(steps).toHaveLength(1);
+			expect(steps[0]).toMatchObject({ title: "Command Review", triggers: ["protected-path"] });
+			expect((steps[0] as { message: string }).message).toContain("- Writes protected paths:\n  - .pi/settings.json (project pi configuration)");
+		});
+
+		it("does not review reads of protected paths", () => {
+			expect(classify("bash", { command: "cat .git/config" }, "auto-review")).toEqual([]);
+		});
+
+		it("reviews network tools with their input", () => {
+			const steps = classify("ddg_fetch", { url: "https://example.com/?q=1" }, "auto-review");
+			expect(steps).toHaveLength(1);
+			expect(steps[0]).toMatchObject({ channel: "guardian", title: "Network Tool", triggers: ["network"] });
+			expect((steps[0] as { message: string }).message).toContain("https://example.com/?q=1");
+		});
+
+		it("reviews MCP tools with their input", () => {
+			const steps = classify("mcp__slack__send_message", { text: "hello" }, "auto-review");
+			expect(steps).toHaveLength(1);
+			expect(steps[0]).toMatchObject({ channel: "guardian", title: "MCP Tool", triggers: ["mcp-tool"] });
+			expect((steps[0] as { message: string }).message).toContain("\"text\":\"hello\"");
+		});
+
+		it("truncates long tool input in the review", () => {
+			const steps = classify("mcp__jira__create", { body: "x".repeat(5_000) }, "auto-review");
+			const message = (steps[0] as { message: string }).message;
+			expect(message).toContain("…[truncated]");
+			expect(message.length).toBeLessThan(2_300);
+		});
 	});
 
 	// ── Execpolicy ──────────────────────────────────────────────────

@@ -10,7 +10,9 @@ export type GuardianTrigger =
 	| "network"
 	| "repository-snapshot-removal"
 	| "external-path"
-	| "external-write";
+	| "external-write"
+	| "protected-path"
+	| "mcp-tool";
 
 /** Why a denied ask blocks: fixed classifier text, or the approval result's reason with a site fallback. */
 export type DeclinedReason =

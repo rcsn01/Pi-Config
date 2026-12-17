@@ -17,7 +17,7 @@
  *
  * Precedence (see .pi/docs/pi-config.md):
  *   profile       session entry > handoff > project `profile` > none
- *   approval mode project `permissions.mode` > "default"
+ *   approval mode project `permissions.mode` > "auto-review"
  *   exec policy   global rules > project rules > global defaultAction
  *
  * Mutation is a synchronous read-modify-write: the read, the mutation, and

@@ -157,7 +157,7 @@ describe("safety permission status", () => {
 		const harness = createHarness();
 		await harness.handlers.get("session_start")?.({ reason: "startup" }, harness.ctx);
 
-		expect(harness.setStatus).toHaveBeenCalledWith("approval-mode", "default");
+		expect(harness.setStatus).toHaveBeenCalledWith("approval-mode", "auto-review");
 		expect(harness.setStatus).not.toHaveBeenCalledWith("approval-mode", expect.stringContaining(" · "));
 		expect(harness.setStatus).not.toHaveBeenCalledWith("profile", expect.anything());
 	});
@@ -242,6 +242,7 @@ describe("permission marker context", () => {
 describe("permission enforcement adapter", () => {
 	it("issues and consumes one canonical one-shot approval through /approve", async () => {
 		const harness = createHarness();
+		seedMode(harness, "default");
 		await harness.handlers.get("session_start")?.({ reason: "startup" }, harness.ctx);
 		const toolCall = harness.handlers.get("tool_call")!;
 

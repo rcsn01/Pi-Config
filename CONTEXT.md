@@ -615,6 +615,16 @@ extension.
   block stays classification-side — and are resolved in order by the
   Permission enforcement lifecycle, which short-circuits on the first
   denial.
+- **Protected path** — a file whose change can run code later, hold
+  credentials, or change how the agent is governed: `.git/`, git hook
+  directories, project `.pi` settings files, `~/.pi/`, shell startup files,
+  `~/.ssh`, tool configs such as `.npmrc`, `.vscode/`, and the permission
+  system's own source. `policy-permissions/protected-paths.ts` owns the list,
+  following symlinks. In auto-review a write to one is always a Guardian review
+  (`protected-path` trigger) that quotes the change, even inside the workspace;
+  shell commands count when a redirect or a file-changing command targets one.
+  Network tools and `mcp__` tools are also reviewed in auto-review, with their
+  input.
 - **Permission enforcement lifecycle** — the deep in-process module in
   `policy-permissions/` that owns permission mode, verdict resolution
   (approval disposition, Guardian fallback, verdict persistence policy),

@@ -30,6 +30,20 @@ import {
 	resolveToolPath,
 } from "./path-policy.ts";
 import type { EvaluateContext, GuardianTrigger, PermissionAsk, PermissionStep, ToolCallInput } from "./policy-types.ts";
+import { protectedCommandTargets, protectedPathReason } from "./protected-paths.ts";
+
+/** How much of a tool's input a Guardian review quotes. */
+const INPUT_PREVIEW_CHARS = 2_000;
+
+function inputPreview(input: unknown): string {
+	const text = JSON.stringify(input ?? {}) ?? "{}";
+	return text.length > INPUT_PREVIEW_CHARS ? `${text.slice(0, INPUT_PREVIEW_CHARS)}…[truncated]` : text;
+}
+
+/** MCP server tools are registered as `mcp__<server>__<tool>`. */
+function isMcpToolName(toolName: string): boolean {
+	return toolName.startsWith("mcp__");
+}
 
 function commandOf(input: ToolCallInput): string {
 	return (input.input && typeof input.input === "object"
@@ -216,6 +230,7 @@ export function classifyToolCall(
 			const externalPaths = mode === "auto-review"
 				? extractExternalPathsFromCommand(trimmedCmd, cwd)
 				: [];
+			const protectedTargets = mode === "auto-review" ? protectedCommandTargets(trimmedCmd, cwd) : [];
 
 			if (mode === "auto-review") {
 				// Batch every concern into ONE guardian review per command.
@@ -238,6 +253,11 @@ export function classifyToolCall(
 					const pathList = externalPaths.slice(0, 5).map((p) => `  - ${p}`).join("\n");
 					const extra = externalPaths.length > 5 ? `\n  ... and ${externalPaths.length - 5} more` : "";
 					concerns.push(`- External paths (outside workspace):\n${pathList}${extra}`);
+				}
+				if (protectedTargets.length > 0) {
+					triggers.push("protected-path");
+					const list = protectedTargets.map((target) => `  - ${target.path} (${target.reason})`).join("\n");
+					concerns.push(`- Writes protected paths:\n${list}`);
 				}
 				if (triggers.length > 0) {
 					const message = `Command: ${trimmedCmd}\n\nConcerns:\n${concerns.join("\n")}`;
@@ -279,6 +299,23 @@ export function classifyToolCall(
 		steps.push(userAsk("Network Tool", message, message, "Network access blocked."));
 	}
 
+	// ── Network and MCP tools for auto-review ───────────────────────
+	// Their input can carry local data to another system, so the Guardian sees it.
+	if (mode === "auto-review" && (isNetworkToolName(toolName) || isMcpToolName(toolName))) {
+		const network = isNetworkToolName(toolName);
+		const message = `Tool: ${toolName}\nInput: ${inputPreview(input.input)}\n\nConcerns:\n${network
+			? "- Network: sends this input to an external service"
+			: "- MCP tool: acts on an external system through a connected server"}`;
+		steps.push(guardianAsk(
+			network ? "Network Tool" : "MCP Tool",
+			message,
+			[network ? "network" : "mcp-tool"],
+			network ? "Network Tool" : "MCP Tool",
+			message,
+			network ? "Auto-review: network tool blocked." : "Auto-review: MCP tool blocked.",
+		));
+	}
+
 	// ── External path writes for default / auto-review ─────────────
 	if ((mode === "default" || mode === "auto-review") &&
 		(toolName === "write" || toolName === "edit")) {
@@ -296,15 +333,31 @@ export function classifyToolCall(
 					externalWrites.push({ path: inputPath, detail: `- ${inputPath} (resolved: ${resolved}, outside the workspace)` });
 				}
 			}
-			if (externalWrites.length > 0) {
-				const message = `Paths outside the workspace:\n${externalWrites.map((w) => w.detail).join("\n")}`;
+			const protectedWrites = inputPaths.flatMap((inputPath) => {
+				const reason = inputPath ? protectedPathReason(inputPath, cwd) : undefined;
+				return reason ? [{ path: inputPath, detail: `- ${inputPath} (${reason})` }] : [];
+			});
+			if (externalWrites.length > 0 || protectedWrites.length > 0) {
+				const sections: string[] = [];
+				const triggers: GuardianTrigger[] = [];
+				if (externalWrites.length > 0) {
+					triggers.push("external-write");
+					sections.push(`Paths outside the workspace:\n${externalWrites.map((w) => w.detail).join("\n")}`);
+				}
+				if (protectedWrites.length > 0) {
+					// The change itself decides whether a protected write weakens a guard.
+					triggers.push("protected-path");
+					sections.push(`Protected paths:\n${protectedWrites.map((w) => w.detail).join("\n")}`);
+					sections.push(`Change: ${inputPreview(input.input)}`);
+				}
+				const first = externalWrites[0] ?? protectedWrites[0]!;
 				steps.push(guardianAsk(
-					"External Write",
-					message,
-					["external-write"],
-					"External Path",
-					externalWrites[0].path,
-					"Auto-review: external write blocked.",
+					externalWrites.length > 0 ? "External Write" : "Protected Path Write",
+					sections.join("\n\n"),
+					triggers,
+					externalWrites.length > 0 ? "External Path" : "Protected Path",
+					first.path,
+					externalWrites.length > 0 ? "Auto-review: external write blocked." : "Auto-review: protected path write blocked.",
 				));
 			}
 		} else {
