@@ -110,6 +110,12 @@ The opt-in `tools-advisor` extension lets the executor consult one stronger, rea
 
 Enabling advisor adds the `advisor` tool without rewriting the executor's system prompt. Each consultation makes a separate model request with an empty tool list. It receives a bounded copy of the effective conversation, including recent tool calls and results. When the selected model has a smaller context window, the oldest copied context is omitted first. Advice is experimental and remains disabled until configured in the `advisor` namespace of the active settings profile.
 
+## Collapsed tool rows
+
+The `ui-tool-groups` extension shows each run of consecutive tool calls as one line, for example `Read 2 files, ran 1 shell command`. Click the line to show the tools the way pi normally draws them, and click it again to collapse them. `Ctrl+O` still expands all tool output. While a tool runs, the line uses the present tense (`Running 1 shell command…`), and failed tools are counted at the end (`· 1 failed`).
+
+A run ends wherever pi draws something else between tool rows: assistant text or thinking, a user message, a summary, a displayed custom message, or a Command Review card. With thinking visible, most steps of a thinking model therefore get their own line. `ask_user`, `todo`, `subagent`, `subagent_status` and `subagent_wait` keep their normal rows. Clicking needs fullscreen mode (`tuiMode: "fullscreen"`); in regular mode only `Ctrl+O` works. HTML export from `/export` shows every tool in full.
+
 ## Compaction before the prompt cache expires
 
 When a session sits idle, `session-compaction` checks just before the prompt cache expires whether compacting now would make your next message cheaper. Compacting while the cache is warm costs a cached read of the context plus the summary. Without it, the next message rewrites the whole context to the cache at the full cache-write price. It compacts when `0.5 × saving − cost` is at least $0.05, where 0.5 is the assumed chance that you come back to the session. In practice that means contexts of a few hundred thousand tokens, not small ones.

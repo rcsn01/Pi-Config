@@ -65,6 +65,21 @@ extension.
   `promptCacheTtlMs`, shared by the ui-footer countdown and Pre-expiry
   compaction.
 
+## Tool rows
+
+- **Tool run** — consecutive tool calls that pi draws with nothing in between,
+  computed by `ui-tool-groups/groups.ts` from `buildContextEntries()` plus the
+  assistant message still streaming. A run ends at visible assistant text or
+  thinking, user and summary messages, displayed custom messages, the custom
+  entries in `VISIBLE_CUSTOM_ENTRY_TYPES`, and `OWN_ROW_TOOLS`. The run's id is
+  its first tool call id.
+- **Collapsed tool rows** — `ui-tool-groups` wraps every other tool's renderers
+  through `registerToolRenderer` with `renderShell: "self"`. A closed run draws
+  only its first row, as the summary line; open runs (header click or pi's
+  expand-all) draw each tool inside a copy of pi's default shell. Rows record
+  what they drew as a signature, and a deferred reconcile redraws rows whose
+  wanted signature changed. HTML export contexts pass through unwrapped.
+
 ## TUI editor slot
 
 - **Editor slot module** — the shared module in `_shared/editor-slot.ts` that

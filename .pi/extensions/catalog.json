@@ -267,6 +267,13 @@
 			"requires": [],
 			"conflicts": []
 		},
+		"ui-tool-groups": {
+			"displayName": "Collapsed Tool Rows",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
 		"ui-sticky-prompt": {
 			"displayName": "Sticky Prompt Header",
 			"pack": "core",
