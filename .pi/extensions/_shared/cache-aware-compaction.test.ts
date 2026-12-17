@@ -1,5 +1,6 @@
 import { getCurrentSystemPrompt, getCurrentTools, normalizeContext } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Context, Model, SimpleStreamOptions, TranscriptContext } from "@earendil-works/pi-ai";
+import { streamSimple as anthropicStreamSimple } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { streamSimple as codexStreamSimple } from "@earendil-works/pi-ai/api/openai-codex-responses";
 import { streamSimple as completionsStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import { buildSessionContext, convertToLlm } from "@earendil-works/pi-coding-agent";
@@ -458,6 +459,61 @@ describe("cache-aware compaction", () => {
 		harness.event.preparation = preparation("u3");
 		await harness.controller.compact(harness.event, harness.ctx);
 		expect(JSON.stringify(harness.calls[0].context.messages.slice(0, -1))).toContain("PREVIOUS SUMMARY TEXT");
+	});
+
+	it("sends a branch's own system messages as the agent does, with no second system message in front", async () => {
+		const readTool = { name: "read", description: "Read", parameters: { type: "object", properties: {} } };
+		const grepTool = { name: "grep", description: "Grep", parameters: { type: "object", properties: {} } };
+		const entries = [
+			entry("s1", null, { role: "system", content: "", sections: { preamble: "session prompt" }, toolsAdded: [readTool], timestamp: 1 }),
+			entry("u1", "s1", user("old request", 2)),
+			entry("a1", "u1", assistant("old answer", 3)),
+			entry("s2", "a1", { role: "system", content: "", toolsAdded: [grepTool], timestamp: 4 }),
+			entry("u2", "s2", user("retained request", 5)),
+			entry("a2", "u2", assistant("retained answer", 6)),
+		];
+		const harness = makeHarness({ entries });
+		harness.event.preparation = preparation("u2");
+		await harness.controller.compact(harness.event, harness.ctx);
+
+		const agentMessages = convertToLlm(buildSessionContext(entries).messages);
+		const sent = harness.calls[0].context.messages;
+		expect(sent.slice(0, -1)).toEqual(agentMessages);
+		expect(sent.filter((message) => message.role === "system")).toHaveLength(2);
+		expect(harness.ctx.getSystemPrompt).not.toHaveBeenCalled();
+
+		// Rendered by the Anthropic provider, the summary request keeps the agent's
+		// system prompt, tools, and every earlier message.
+		const payloads: any[] = [];
+		const render = async (context: TranscriptContext) => {
+			await anthropicStreamSimple(model({ api: "anthropic-messages", provider: "anthropic", baseUrl: "https://api.anthropic.com" }) as never, context, {
+				apiKey: "fake-key",
+				maxRetries: 0,
+				fetch: async () => new Response(JSON.stringify({ error: { message: "fake transport" } }), {
+					status: 500,
+					headers: { "content-type": "application/json" },
+				}),
+				onPayload: (payload) => {
+					payloads.push(payload);
+				},
+			}).result();
+		};
+		await render(normalizeContext({ messages: agentMessages }));
+		await render(normalizeContext({ messages: sent }));
+		expect(payloads).toHaveLength(2);
+		const [normal, compacted] = payloads;
+		const withoutMarkers = (value: unknown) => JSON.parse(JSON.stringify(value, (key, inner) => key === "cache_control" ? undefined : inner));
+		expect(compacted.system).toEqual(normal.system);
+		expect(compacted.tools).toEqual(normal.tools);
+		expect(withoutMarkers(compacted.messages.slice(0, normal.messages.length))).toEqual(withoutMarkers(normal.messages));
+	});
+
+	it("adds the current prompt and tools for a branch without system messages", async () => {
+		const harness = makeHarness();
+		await harness.controller.compact(harness.event, harness.ctx);
+		const first = harness.calls[0].context.messages[0];
+		expect(first?.role).toBe("system");
+		expect(getCurrentSystemPrompt(harness.calls[0].context.messages)).toBe("unchanged system prompt");
 	});
 
 	it("rejects an invalid retained-message boundary", async () => {

@@ -64,6 +64,27 @@ function activeTools(pi: ExtensionAPI): Tool[] {
 	});
 }
 
+/**
+ * The provider context for the summary request. It must start with the exact
+ * prefix the agent sent, or the request cannot read the prompt cache.
+ *
+ * A branch that carries its own system messages (the session's prompt and
+ * tool loadout, including later changes) is sent as it is: that is how the
+ * agent sends it. Adding `systemPrompt` and `tools` here would put a second,
+ * current system message in front of the session's own, so the prefix would
+ * differ from the first token. Older branches without system messages get the
+ * current prompt and tools, as the agent gave them.
+ */
+function requestContext(
+	messages: Context["messages"],
+	instruction: Context["messages"][number],
+	ctx: ExtensionContext,
+	pi: ExtensionAPI,
+): Context {
+	if (messages[0]?.role === "system") return { messages: [...messages, instruction] };
+	return { systemPrompt: ctx.getSystemPrompt(), messages: [...messages, instruction], tools: activeTools(pi) };
+}
+
 function retainedProviderMessageCount(event: SessionBeforeCompactEvent): number | undefined {
 	const firstKeptIndex = event.branchEntries.findIndex(
 		(entry) => entry.id === event.preparation.firstKeptEntryId,
@@ -170,21 +191,15 @@ export function createCacheAwareCompaction(pi: ExtensionAPI): CacheAwareCompacti
 				}
 				const canonicalMessages = buildSessionContext(event.branchEntries).messages;
 				const messages = convertToLlm(safeProjectHistory(canonicalMessages));
-				const context: Context = {
-					systemPrompt: ctx.getSystemPrompt(),
-					messages: [
-						...messages,
-						{
-							role: "user",
-							content: [{
-								type: "text",
-								text: instructionText(event, retainedCount),
-							}],
-							timestamp: Date.now(),
-						},
-					],
-					tools: activeTools(pi),
+				const instruction = {
+					role: "user" as const,
+					content: [{
+						type: "text" as const,
+						text: instructionText(event, retainedCount),
+					}],
+					timestamp: Date.now(),
 				};
+				const context = requestContext(messages, instruction, ctx, pi);
 				const effectiveModel = auth.baseUrl ? { ...model, baseUrl: auth.baseUrl } : model;
 				const options: SimpleStreamOptions = {
 					maxTokens: summaryTokenLimit(event, model),
