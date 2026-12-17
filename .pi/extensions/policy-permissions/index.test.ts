@@ -633,9 +633,9 @@ describe("auto-review verdict wiring", () => {
 		["classified denial", "risk: high | auth: low | push was not authorized", "risk: high | auth: low | push was not authorized"],
 		["classified approval", "risk: high | auth: high | release requested", "risk: high | auth: high | release requested"],
 		["empty response", "Guardian returned no response; blocked for safety.", "Guardian classification unavailable. Risk and authorization were not assessed."],
-	])("shows %s without expanding", (_case, reason, detail) => {
+	])("shows %s on one line when closed and in full when open", (_case, reason, detail) => {
 		const renderer = createHarness().renderers.get("auto-review-verdict")!;
-		const entry = { data: { allowed: _case === "classified approval", title: "Command Review", reason } };
+		const entry = { id: `verdict-${_case}`, data: { allowed: _case === "classified approval", title: "Command Review", reason } };
 		const theme = {
 			fg: (_color: string, text: string) => text,
 			bg: (_color: string, text: string) => text,
@@ -644,10 +644,12 @@ describe("auto-review verdict wiring", () => {
 			strikethrough: (text: string) => text,
 			underline: (text: string) => text,
 		};
-		const output = renderer(entry, { expanded: false }, theme).render(160).join("\n");
-		expect(output).toContain(reason);
-		expect(output).toContain(detail);
-		expect(output).not.toContain("expand to view");
+		const closed = renderer(entry, { expanded: false }, theme).render(160).filter((line: string) => line.trim());
+		expect(closed).toHaveLength(1);
+		expect(closed[0]).toContain(`Auto review - ${reason}`);
+		const open = renderer(entry, { expanded: true }, theme).render(160).join("\n");
+		expect(open).toContain(reason);
+		expect(open).toContain(detail);
 	});
 
 	it("renders triggers on the verdict entry", () => {
