@@ -4,7 +4,13 @@ import type {
 	ExtensionContext,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { lastCacheTouchMs, promptCacheTtlMs } from "../_shared/prompt-cache.ts";
+import {
+	mainAgentCacheExpiry,
+	mainAgentCacheRetention,
+	processCacheRetention,
+	promptCacheTtlMs,
+	type CacheRetention,
+} from "../_shared/prompt-cache.ts";
 import { isRecord, PROJECT_SETTINGS_PATH, readSettingsDocument } from "../_shared/settings-document.ts";
 import { asRecord } from "../_shared/usage.ts";
 
@@ -16,7 +22,9 @@ import { asRecord } from "../_shared/usage.ts";
  * The cache-aware summarizer replays the cached prefix, so compacting costs a
  * cache read of the context; skipping it means the next message rewrites the
  * whole context to the cache. Pi's own idle cache warming runs first: the check
- * fires only after the last refresh pi would send.
+ * fires only after the last refresh pi would send. When session-long-cache
+ * puts the main agent on the 1-hour cache, the check times against that
+ * lifetime and prices the rewrite at the 1-hour write rate.
  */
 
 /** Chance that the user sends another message in this session after it goes idle. */
@@ -63,6 +71,14 @@ export interface ExpiryCompactionDecision {
 
 function dollars(tokens: number, pricePerMillion: number): number {
 	return (tokens * pricePerMillion) / 1_000_000;
+}
+
+/**
+ * Prices with the cache-write rate of `retention`: Anthropic bills 1-hour
+ * writes at twice the input price, as pi-ai's cost calculation does.
+ */
+export function pricesForRetention(prices: ModelPrices, retention: CacheRetention): ModelPrices {
+	return retention === "long" && prices.input > 0 ? { ...prices, cacheWrite: prices.input * 2 } : prices;
 }
 
 /** Decide whether compacting before the cache expires pays for itself. */
@@ -209,7 +225,7 @@ export function registerExpiryCompaction(
 		return Math.ceil((ctx.getSystemPrompt().length + JSON.stringify(tools).length) / 4);
 	}
 
-	function compactNow(ctx: ExtensionContext): void {
+	function compactNow(ctx: ExtensionContext, retention: CacheRetention): void {
 		if (!ctx.isIdle() || ctx.hasPendingMessages() || openPrompts > 0 || host.isCompacting()) return;
 		const model = ctx.model;
 		if (!model) return;
@@ -222,7 +238,7 @@ export function registerExpiryCompaction(
 			promptTokens: request.promptTokens,
 			fixedPromptTokens: fixedPromptTokens(ctx),
 			keepRecentTokens: settings.keepRecentTokens,
-			prices: model.cost,
+			prices: pricesForRetention(model.cost, retention),
 		});
 		if (!decision.compact) return;
 
@@ -255,13 +271,11 @@ export function registerExpiryCompaction(
 		if (disabledForSession) return;
 		const model = ctx.model;
 		if (!model) return;
-		const ttlMs = promptCacheTtlMs(model, env);
-		if (ttlMs === undefined) return;
-		const touchedAt = lastCacheTouchMs(ctx.sessionManager.getEntries(), model);
-		if (touchedAt === undefined) return;
+		const expiry = mainAgentCacheExpiry(ctx.sessionManager.getEntries(), model, env);
+		if (!expiry) return;
 
-		const expiresAt = touchedAt + ttlMs;
-		const fireAt = expiresAt - expiryMarginMs(ttlMs);
+		const expiresAt = expiry.touchedAt + expiry.ttlMs;
+		const fireAt = expiresAt - expiryMarginMs(expiry.ttlMs);
 		const current = now();
 		if (current < fireAt) {
 			armAt(ctx, fireAt);
@@ -269,7 +283,7 @@ export function registerExpiryCompaction(
 		}
 		// The timer ran late (for example after sleep): the cache is gone or nearly so.
 		if (current > expiresAt - MINIMUM_LEAD_MS) return;
-		compactNow(ctx);
+		compactNow(ctx, expiry.retention);
 	}
 
 	pi.on("session_start", (_event, ctx) => {
@@ -285,8 +299,10 @@ export function registerExpiryCompaction(
 	// Pi is about to refresh the cache. Look again once the refresh has had time
 	// to land; if it did not happen, the cache is in its last moments.
 	pi.on("cache_warming_decision", (event, ctx) => {
-		if (event.action !== "warm" || !ctx.isIdle() || disabledForSession) return;
-		const ttlMs = ctx.model ? promptCacheTtlMs(ctx.model, env) : undefined;
+		if (event.action !== "warm" || !ctx.isIdle() || disabledForSession || !ctx.model) return;
+		// session-long-cache stops pi's refreshes, which pi times for its own tier.
+		if (mainAgentCacheRetention(ctx.model, env) !== processCacheRetention(env)) return;
+		const ttlMs = promptCacheTtlMs(ctx.model, processCacheRetention(env));
 		if (ttlMs === undefined) return;
 		armAt(ctx, now() + expiryMarginMs(ttlMs));
 	});

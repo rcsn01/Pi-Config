@@ -3,7 +3,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import * as path from "node:path";
 import { getStatusRegistry, type StatusPlacement, type StatusRegistry } from "../_shared/status-registry.ts";
 import { normalizeContextUsage } from "../_shared/usage.ts";
-import { lastCacheTouchMs, promptCacheTtlMs } from "../_shared/prompt-cache.ts";
+import { mainAgentCacheExpiry } from "../_shared/prompt-cache.ts";
 import { formatRemaining } from "./cache-timer.ts";
 
 const CONTEXT_BAR_WIDTH = 10;
@@ -19,11 +19,9 @@ type CacheTimer = { label: string; remainingMs: number };
 /** Countdown until the prompt cache of the current model expires; undefined when nothing is cached. */
 function cacheTimer(ctx: ExtensionContext, now: number): CacheTimer | undefined {
 	if (!ctx.model) return undefined;
-	const ttlMs = promptCacheTtlMs(ctx.model);
-	if (ttlMs === undefined) return undefined;
-	const touchedAt = lastCacheTouchMs(ctx.sessionManager.getEntries(), ctx.model);
-	if (touchedAt === undefined) return undefined;
-	const remainingMs = touchedAt + ttlMs - now;
+	const expiry = mainAgentCacheExpiry(ctx.sessionManager.getEntries(), ctx.model);
+	if (!expiry) return undefined;
+	const remainingMs = expiry.touchedAt + expiry.ttlMs - now;
 	return {
 		remainingMs,
 		label: remainingMs > 0 ? `cache ${formatRemaining(remainingMs)}` : "cache expired",

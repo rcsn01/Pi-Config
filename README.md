@@ -130,6 +130,19 @@ Pi's own idle cache warming runs first, so this happens only when the cache woul
 
 To turn it off, set `"sessionCompaction": { "expiryCompaction": false }` in `.pi/settings.json`.
 
+## One-hour prompt cache for the main agent
+
+Anthropic keeps a prompt cache for 5 minutes unless a request asks for 1 hour. Pi's only switch for this, `PI_CACHE_RETENTION=long`, changes every request in the process. The `session-long-cache` extension asks for 1 hour on the main agent's Anthropic requests only. Subagents, the Guardian and the advisor keep 5 minutes.
+
+With it on:
+
+- The footer counts down from 60 minutes, and pre-expiry compaction runs shortly before the hour is up.
+- Pi's idle cache warming stops for those models, since its refreshes are timed for the 5-minute cache.
+- Cache writes on the main agent cost 2× the input price instead of 1.25×. Reads cost the same. A break of more than 5 minutes no longer means writing the whole conversation to the cache again.
+- The first request after turning it on writes the whole conversation to the 1-hour cache once.
+
+It also applies to `pi -p` runs that load your extensions. OpenAI and other providers are left alone. Turn it off with `/features`.
+
 ## Settings profiles
 
 Complete project settings profiles live at `.pi/profiles/<name>.json`. A profile is a full settings document: switching profiles replaces `.pi/settings.json` rather than merging keys from multiple files.

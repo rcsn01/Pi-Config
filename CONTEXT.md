@@ -61,9 +61,23 @@ extension.
   the next message. Runs through `ctx.compact()`, so it uses Custom compaction,
   and publishes `session-compaction:state` with source `cache_expiry` and
   `resumesRun: false`. Off with `sessionCompaction.expiryCompaction: false`.
-- **Prompt cache helpers** — `_shared/prompt-cache.ts`: `lastCacheTouchMs` and
-  `promptCacheTtlMs`, shared by the ui-footer countdown and Pre-expiry
-  compaction.
+  With Main-agent long cache it times against the 1-hour lifetime, prices the
+  rewrite at twice the input price, and ignores pi's warming decisions.
+- **Main-agent long cache** — `session-long-cache`. Leaves
+  `PI_CACHE_RETENTION` unset and adds `ttl: "1h"` to every `cache_control`
+  marker of the main agent's Anthropic Messages payloads in
+  `before_provider_request`, then stops pi's cache warming for those models.
+  Subagent children (`--no-extensions`) and the Guardian session
+  (`noExtensions`) never load it, so they stay on 5 minutes. While loaded it
+  sets a process flag (`setMainAgentLongCache`).
+- **Prompt cache helpers** — `_shared/prompt-cache.ts`.
+  `mainAgentCacheRetention` is the main agent's tier: long when
+  `PI_CACHE_RETENTION=long`, or when the flag is set and
+  `supportsLongCacheUpgrade(model)`. `mainAgentCacheExpiry` is the latest cache
+  touch plus that tier's lifetime, except that a write Anthropic reports as
+  5-minute (`cacheWrite1h` below `cacheWrite`) keeps 5 minutes. Shared by the
+  ui-footer countdown, Pre-expiry compaction, and Custom compaction (which
+  sends `cacheRetention: "long"` to match the agent's markers).
 
 ## Thinking rows
 

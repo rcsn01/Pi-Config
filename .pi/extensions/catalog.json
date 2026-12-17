@@ -106,6 +106,13 @@
 			"requires": [],
 			"conflicts": []
 		},
+		"session-long-cache": {
+			"displayName": "One-Hour Cache for the Main Agent",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
 		"session-naming": {
 			"displayName": "Session Naming",
 			"pack": "core",

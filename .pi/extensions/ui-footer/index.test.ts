@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { declareStatus } from "../_shared/status-registry.ts";
+import { setMainAgentLongCache } from "../_shared/prompt-cache.ts";
 import footerExtension from "./index.ts";
 
 declareStatus({ id: "profile", style: "muted", order: 10, placement: "stats" });
@@ -269,6 +270,19 @@ describe("stats line", () => {
 		});
 
 		expect(line).toContain("cache 4:50");
+	});
+
+	it("counts down from an hour when session-long-cache upgrades the model", () => {
+		setMainAgentLongCache(true);
+		try {
+			expect(statsLine({ entries: [assistant(now - 600_000, { cacheRead: 100, cacheWrite: 10, cacheWrite1h: 10 })] }))
+				.toContain("cache 50:00");
+			// The last write before the extension loaded was a 5-minute one.
+			expect(statsLine({ entries: [assistant(now - 600_000, { cacheRead: 100, cacheWrite: 10, cacheWrite1h: 0 })] }))
+				.toContain("cache expired");
+		} finally {
+			setMainAgentLongCache(false);
+		}
 	});
 
 	it("reports an expired cache and omits the timer when nothing was cached", () => {

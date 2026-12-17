@@ -8,8 +8,10 @@ import {
 	expiryMarginMs,
 	latestRequest,
 	readExpirySettings,
+	pricesForRetention,
 	registerExpiryCompaction,
 } from "./expiry-compaction.ts";
+import { setMainAgentLongCache } from "../_shared/prompt-cache.ts";
 
 // Opus-class prices in dollars per million tokens.
 const PRICES = { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 };
@@ -149,7 +151,7 @@ function warmEntry(timestamp: number): any {
 	};
 }
 
-function harness(options: { promptTokens?: number; settings?: unknown } = {}) {
+function harness(options: { promptTokens?: number; settings?: unknown; api?: string } = {}) {
 	const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
 	let now = 1_000_000;
 	let timer: { callback: () => void; at: number } | undefined;
@@ -163,6 +165,7 @@ function harness(options: { promptTokens?: number; settings?: unknown } = {}) {
 		model: {
 			provider: "anthropic",
 			id: "claude-opus-5-5",
+			api: options.api ?? "test-api",
 			cost: PRICES,
 			promptCache: { short: TTL_MS / 1000, long: 3600 },
 		},
@@ -348,5 +351,39 @@ describe("registerExpiryCompaction", () => {
 		h.advanceTo(FIRE_AT);
 		h.compactions[0]!(undefined, new Error("boom"));
 		expect(h.notify).toHaveBeenCalledWith("Pre-expiry compaction failed: boom", "warning");
+	});
+
+	describe("with session-long-cache", () => {
+		afterEach(() => setMainAgentLongCache(false));
+		const LONG_TTL_MS = 3_600_000;
+
+		it("times the check against the 1-hour lifetime and ignores pi's 5-minute refreshes", () => {
+			setMainAgentLongCache(true);
+			const h = harness({ api: "anthropic-messages" });
+			h.emit("agent_settled", { aborted: false });
+			const fireAt = START + LONG_TTL_MS - expiryMarginMs(LONG_TTL_MS);
+			expect(h.timerAt).toBe(fireAt);
+
+			h.advanceTo(START + 270_000);
+			h.emit("cache_warming_decision", { action: "warm", warmCost: 0.2, missCost: 2.3, continuationProbability: 0.15 });
+			expect(h.timerAt).toBe(fireAt);
+
+			h.advanceTo(fireAt);
+			expect(h.compactions).toHaveLength(1);
+		});
+
+		it("keeps the 5-minute lifetime for models it does not upgrade", () => {
+			setMainAgentLongCache(true);
+			const h = harness();
+			h.emit("agent_settled", { aborted: false });
+			expect(h.timerAt).toBe(FIRE_AT);
+		});
+	});
+});
+
+describe("pricesForRetention", () => {
+	it("prices 1-hour writes at twice the input price", () => {
+		expect(pricesForRetention(PRICES, "long")).toEqual({ ...PRICES, cacheWrite: 10 });
+		expect(pricesForRetention(PRICES, "short")).toBe(PRICES);
 	});
 });

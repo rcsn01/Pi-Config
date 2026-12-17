@@ -6,6 +6,7 @@ import { streamSimple as completionsStreamSimple } from "@earendil-works/pi-ai/a
 import { buildSessionContext, convertToLlm } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCacheAwareCompaction } from "./cache-aware-compaction.ts";
+import { setMainAgentLongCache } from "./prompt-cache.ts";
 import {
 	clearToolOutputRetention,
 	registerToolOutputRetention,
@@ -116,8 +117,9 @@ function makeHarness(options: {
 	providerResponse?: AssistantMessage;
 	providerError?: Error;
 	auth?: Record<string, unknown>;
+	model?: Record<string, unknown>;
 } = {}) {
-	const currentModel = model();
+	const currentModel = model(options.model);
 	const systemPrompt = "unchanged system prompt";
 	const thinkingLevel = "high";
 	const sessionId = "session-123";
@@ -317,6 +319,22 @@ describe("cache-aware compaction", () => {
 			env: { PI_CACHE_RETENTION: "long", REGION: "test" },
 		});
 		expect(call.options).not.toHaveProperty("cacheRetention");
+	});
+
+	it("reads the main agent's 1-hour cache with 1-hour markers when session-long-cache is on", async () => {
+		const anthropic = { api: "anthropic-messages", promptCache: { short: 300, long: 3600 } };
+		setMainAgentLongCache(true);
+		try {
+			const upgraded = makeHarness({ model: anthropic });
+			await upgraded.controller.compact(upgraded.event, upgraded.ctx);
+			expect(upgraded.calls[0]?.options.cacheRetention).toBe("long");
+
+			const other = makeHarness({ model: { promptCache: { short: 300, long: 3600 } } });
+			await other.controller.compact(other.event, other.ctx);
+			expect(other.calls[0]?.options).not.toHaveProperty("cacheRetention");
+		} finally {
+			setMainAgentLongCache(false);
+		}
 	});
 
 	it("returns native-compatible metadata and file sections", async () => {

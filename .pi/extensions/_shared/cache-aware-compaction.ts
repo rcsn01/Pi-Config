@@ -9,6 +9,7 @@ import {
 	type ExtensionContext,
 	type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { mainAgentCacheRetention } from "./prompt-cache.ts";
 import {
 	getToolOutputRetention,
 	type RetentionMessage,
@@ -209,6 +210,9 @@ export function createCacheAwareCompaction(pi: ExtensionAPI): CacheAwareCompacti
 					env: auth.env,
 					sessionId: ctx.sessionManager.getSessionId(),
 				};
+				// Send the same cache markers as the agent's requests, so the
+				// summary reads the agent's entry on the tier it was written with.
+				if (mainAgentCacheRetention(model) === "long") options.cacheRetention = "long";
 				const thinkingLevel = ctx.thinkingLevel ?? pi.getThinkingLevel();
 				if (model.reasoning && thinkingLevel !== "off") options.reasoning = thinkingLevel;
 
