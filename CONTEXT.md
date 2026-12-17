@@ -65,6 +65,20 @@ extension.
   `promptCacheTtlMs`, shared by the ui-footer countdown and Pre-expiry
   compaction.
 
+## Thinking rows
+
+- **Thinking run** — consecutive thinking blocks of one assistant message that
+  pi draws as one row; runs whose blocks are all empty are skipped.
+  `ui-thinking-preview/preview.ts` mirrors that grouping so its run indexes
+  match pi's rows.
+- **Thinking preview** — the collapsed row's text: the newest block's leading
+  bold or heading title, else its first sentence, cut at 160 characters.
+  `ui-thinking-preview` wraps `AssistantMessageComponent.updateContent` and
+  rewrites each collapsed row's label after pi builds it; when the rows do not
+  line up with the runs it leaves pi's label. The expanded row is pi's full
+  thinking text, which for Claude and OpenAI is already the provider's
+  summary.
+
 ## Tool rows
 
 - **Tool run** — consecutive tool calls that pi draws with nothing in between,

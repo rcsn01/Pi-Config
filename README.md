@@ -116,6 +116,12 @@ The `ui-tool-groups` extension shows each run of consecutive tool calls as one l
 
 A run ends wherever pi draws something else between tool rows: assistant text or thinking, a user message, a summary, a displayed custom message, or a Command Review card. With thinking visible, most steps of a thinking model therefore get their own line. `ask_user`, `todo`, `subagent`, `subagent_status` and `subagent_wait` keep their normal rows. Clicking needs fullscreen mode (`tuiMode: "fullscreen"`); in regular mode only `Ctrl+O` works. HTML export from `/export` shows every tool in full.
 
+## Thinking previews
+
+With thinking hidden (`Ctrl+T`), pi normally shows every collapsed thinking block as `Thinking...`. The `ui-thinking-preview` extension shows the first sentence of each block there instead, or its bold title when it starts with one. Click the row, or press `Ctrl+T`, to see the full text. For Claude and OpenAI models the full text is the provider's thinking summary, because the raw reasoning never reaches pi; for local models it is the raw thinking. The preview is cut from that text, so it costs nothing extra.
+
+Pi lets extensions set only one label for all collapsed blocks, so the extension wraps pi's assistant message component to set each row's text. If a pi update changes that component, the rows go back to `Thinking...`. Clicking needs fullscreen mode.
+
 ## Compaction before the prompt cache expires
 
 When a session sits idle, `session-compaction` checks just before the prompt cache expires whether compacting now would make your next message cheaper. Compacting while the cache is warm costs a cached read of the context plus the summary. Without it, the next message rewrites the whole context to the cache at the full cache-write price. It compacts when `0.5 × saving − cost` is at least $0.05, where 0.5 is the assumed chance that you come back to the session. In practice that means contexts of a few hundred thousand tokens, not small ones.

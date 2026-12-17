@@ -274,6 +274,13 @@
 			"requires": [],
 			"conflicts": []
 		},
+		"ui-thinking-preview": {
+			"displayName": "Thinking Previews",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
 		"ui-sticky-prompt": {
 			"displayName": "Sticky Prompt Header",
 			"pack": "core",
