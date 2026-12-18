@@ -138,8 +138,12 @@ function makeHarness(options: {
 			},
 		};
 	});
+	const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
 	const pi: any = {
-		on: vi.fn(),
+		on: vi.fn((name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+			handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+		}),
+		emit: (name: string, event: unknown, ctx: unknown) => handlers.get(name)?.forEach((handler) => handler(event, ctx)),
 		getActiveTools: vi.fn(() => [...activeToolNames]),
 		getAllTools: vi.fn(() => allTools),
 		getThinkingLevel: vi.fn(() => thinkingLevel),
@@ -532,6 +536,27 @@ describe("cache-aware compaction", () => {
 		const first = harness.calls[0].context.messages[0];
 		expect(first?.role).toBe("system");
 		expect(getCurrentSystemPrompt(harness.calls[0].context.messages)).toBe("unchanged system prompt");
+	});
+
+	it("sends the system prompt of the agent's last request, not the prompt pi rebuilds when idle", async () => {
+		const harness = makeHarness();
+		const runCtx = { ...harness.ctx, getSystemPrompt: () => "prompt the agent sent" };
+		harness.pi.emit("before_provider_request", { payload: {} }, runCtx);
+		await harness.controller.compact(harness.event, harness.ctx);
+		expect(getCurrentSystemPrompt(harness.calls[0].context.messages)).toBe("prompt the agent sent");
+	});
+
+	it("uses the current prompt after a model change or a new session", async () => {
+		const harness = makeHarness();
+		const runCtx = { ...harness.ctx, getSystemPrompt: () => "prompt the agent sent" };
+		harness.pi.emit("before_provider_request", { payload: {} }, { ...runCtx, model: model({ id: "other-model" }) });
+		await harness.controller.compact(harness.event, harness.ctx);
+		expect(getCurrentSystemPrompt(harness.calls[0].context.messages)).toBe("unchanged system prompt");
+
+		harness.pi.emit("before_provider_request", { payload: {} }, runCtx);
+		harness.pi.emit("session_start", { type: "session_start" }, harness.ctx);
+		await harness.controller.compact(harness.event, harness.ctx);
+		expect(getCurrentSystemPrompt(harness.calls[1].context.messages)).toBe("unchanged system prompt");
 	});
 
 	it("rejects an invalid retained-message boundary", async () => {

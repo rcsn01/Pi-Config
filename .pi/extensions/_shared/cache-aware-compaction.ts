@@ -74,16 +74,22 @@ function activeTools(pi: ExtensionAPI): Tool[] {
  * agent sends it. Adding `systemPrompt` and `tools` here would put a second,
  * current system message in front of the session's own, so the prefix would
  * differ from the first token. Older branches without system messages get the
- * current prompt and tools, as the agent gave them.
+ * system prompt the agent sent and the current tools.
  */
 function requestContext(
 	messages: Context["messages"],
 	instruction: Context["messages"][number],
-	ctx: ExtensionContext,
+	systemPrompt: () => string,
 	pi: ExtensionAPI,
 ): Context {
 	if (messages[0]?.role === "system") return { messages: [...messages, instruction] };
-	return { systemPrompt: ctx.getSystemPrompt(), messages: [...messages, instruction], tools: activeTools(pi) };
+	return { systemPrompt: systemPrompt(), messages: [...messages, instruction], tools: activeTools(pi) };
+}
+
+interface SentSystemPrompt {
+	provider: string;
+	modelId: string;
+	text: string;
 }
 
 function retainedProviderMessageCount(event: SessionBeforeCompactEvent): number | undefined {
@@ -163,6 +169,25 @@ function notifyNativeFallback(ctx: ExtensionContext, signal: AbortSignal, reason
 }
 
 export function createCacheAwareCompaction(pi: ExtensionAPI): CacheAwareCompactionController {
+	// The system prompt of the agent's last provider request. Once a run ends,
+	// ctx.getSystemPrompt() returns pi's rebuilt base prompt, which lacks the
+	// run's `before_agent_start` changes and can gain sections (codemode
+	// namespaces) the run never sent. A summary request sent with it misses the
+	// cache from the system prompt on. Pi fires this hook only for the session's
+	// own agent, and during the run getSystemPrompt() is the prompt being sent.
+	let sentSystemPrompt: SentSystemPrompt | undefined;
+	pi.on("before_provider_request", (_event, ctx) => {
+		if (!ctx.model) return;
+		sentSystemPrompt = { provider: ctx.model.provider, modelId: ctx.model.id, text: ctx.getSystemPrompt() };
+	});
+	pi.on("session_start", () => {
+		sentSystemPrompt = undefined;
+	});
+	const systemPromptFor = (ctx: ExtensionContext, model: Model<any>): string =>
+		sentSystemPrompt?.provider === model.provider && sentSystemPrompt.modelId === model.id
+			? sentSystemPrompt.text
+			: ctx.getSystemPrompt();
+
 	return {
 		async compact(event, ctx) {
 			if (event.signal.aborted) return { cancel: true };
@@ -200,7 +225,7 @@ export function createCacheAwareCompaction(pi: ExtensionAPI): CacheAwareCompacti
 					}],
 					timestamp: Date.now(),
 				};
-				const context = requestContext(messages, instruction, ctx, pi);
+				const context = requestContext(messages, instruction, () => systemPromptFor(ctx, model), pi);
 				const effectiveModel = auth.baseUrl ? { ...model, baseUrl: auth.baseUrl } : model;
 				const options: SimpleStreamOptions = {
 					maxTokens: summaryTokenLimit(event, model),
