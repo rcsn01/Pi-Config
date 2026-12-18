@@ -4,10 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import worktreeExtension from "./index.ts";
+import worktreeExtension, {
+	createManagedWorktree,
+	formatWorktrees,
+	listWorktrees,
+	removeManagedWorktree,
+} from "./index.ts";
 
 /**
- * Characterization tests for the public worktree tool. The tool strictly
+ * Characterization tests for the managed worktree operations behind
+ * /worktree. They strictly
  * validates caller-supplied ids, refuses paths outside .pi/worktrees, and
  * fails when the target already exists — intentionally different policy from
  * the workflow runner, which normalizes generated ids and reuses paths.
@@ -55,7 +61,7 @@ function harness(root: string) {
 		exec: (_command: string, args: string[], options: any) => git(options?.cwd ?? root, args),
 		registerTool: vi.fn((definition: any) => tools.set(definition.name, definition)),
 		registerCommand: vi.fn((name: string, command: any) => commands.set(name, command)),
-	};
+	} as any;
 	worktreeExtension(pi as any);
 	const ctx = {
 		cwd: root,
@@ -63,8 +69,23 @@ function harness(root: string) {
 		hasUI: false,
 		ui: { notify: vi.fn(), input: vi.fn(), select: vi.fn() },
 	};
-	const execute = async (tool: string, params: any) =>
-		tools.get(tool)!.execute("call", params, undefined, undefined, ctx);
+	const operations: Record<string, (params: any) => Promise<{ text?: string; details: any }>> = {
+		worktree_create: async (params) => ({ details: await createManagedWorktree(pi, ctx as any, params) }),
+		worktree_list: async () => {
+			const worktrees = await listWorktrees(pi, ctx as any);
+			return { text: formatWorktrees(worktrees), details: { worktrees } };
+		},
+		worktree_remove: async (params) => ({ details: await removeManagedWorktree(pi, ctx as any, params) }),
+	};
+	const execute = async (operation: string, params: any) => {
+		try {
+			const { text, details } = await operations[operation]!(params);
+			return { content: [{ type: "text", text: text ?? JSON.stringify(details, null, 2) }], details };
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			return { content: [{ type: "text", text: `Error: ${message}` }], details: { error: message } };
+		}
+	};
 	return { tools, commands, ctx, execute };
 }
 
@@ -79,7 +100,13 @@ function errorText(result: { content: Array<{ type: string; text: string }> }): 
 	return result.content[0]!.text;
 }
 
-describe("worktree tool characterization", () => {
+describe("managed worktree characterization", () => {
+	it("registers no model-facing tools", async () => {
+		const { tools, commands } = harness(await repository());
+		expect(tools.size).toBe(0);
+		expect(commands.has("worktree")).toBe(true);
+	});
+
 	it("strictly validates branch ids and rejects path traversal before touching the filesystem", async () => {
 		const root = await repository();
 		const { execute } = harness(root);

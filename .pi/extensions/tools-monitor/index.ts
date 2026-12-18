@@ -10,6 +10,10 @@
  *   monitor_status  - latest progress and recent output of one or all monitors
  *   monitor_stop    - stop a monitor (kills a command the monitor started)
  *
+ * The tools are deferred: they are not declared to the model on every
+ * request. Codemode lists the `monitor` namespace in one line, and scripts
+ * call `tools.monitor_start(...)` or look the tools up with `api("monitor")`.
+ *
  * Command:
  *   /monitors              - list monitors
  *   /monitors stop <id>    - stop one
@@ -20,7 +24,7 @@
  */
 
 import * as path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolExposure, ToolNamespace } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { backgroundNotifications } from "../_shared/background-notifications.ts";
 import { declareStatus } from "../_shared/status-registry.ts";
@@ -39,6 +43,12 @@ import {
 export const MONITOR_STATUS_ID = "monitor";
 export const MONITOR_MESSAGE_TYPE = "monitor-event";
 const MAX_ACTIVE = 8;
+
+export const MONITOR_EXPOSURE: ToolExposure = "deferred";
+export const MONITOR_NAMESPACE: ToolNamespace = {
+	name: "monitor",
+	description: "Background commands and log watches that notify when they end. Prefer bash unless independent work can overlap.",
+};
 
 declareStatus({ id: MONITOR_STATUS_ID, style: "accent", order: 100 });
 
@@ -173,13 +183,14 @@ export function createMonitorExtension(timing: Partial<MonitorTiming> = {}) {
 			name: "monitor_start",
 			label: "Monitor",
 			description:
-				"Prefer bash when you need a command's result before proceeding. Use monitor_start only when you can name useful independent work to do while it runs, or the user explicitly requests ongoing monitoring. "
-				+ "Give exactly one of command or log_path. Returns immediately. Commands notify once on exit or expiry, not on intermediate output. "
-				+ "Log watches stop on the first alert or done match, pid exit, or expiry; provide done or pid, or explicitly opt into continuous: true. Keep failure patterns in alert so silence is not mistaken for success. "
-				+ "Continuous log watching sends intermediate alerts and is only for user-requested ongoing observation. Progress only updates the UI. "
-				+ "Do not repeatedly poll monitor_status; completion arrives automatically. Before your final answer, collect required results and stop unnecessary watches. Leave ongoing watches only when the user requested them and say what remains active. "
-				+ "Stopping, expiry, or session shutdown kills owned commands, but never an external log writer. For a persistent dev server, start it separately and use a one-shot log readiness watch.",
+				"Run a command or follow a log in the background; one notification arrives when it ends. "
+				+ "Use it only when independent work can overlap or the user asks for ongoing monitoring; otherwise use bash. "
+				+ "Give exactly one of command or log_path. Log watches need done, pid, or continuous: true (user-requested only), and alert should hold failure patterns. "
+				+ "Do not poll monitor_status. Before the final answer, stop watches you no longer need. "
+				+ "For a dev server, start it separately and watch its log for readiness.",
 			promptSnippet: "Background commands only for useful overlap; one-shot log conditions by default",
+			exposure: MONITOR_EXPOSURE,
+			namespace: MONITOR_NAMESPACE,
 			parameters: StartParams,
 			async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 				if (ctx.mode === "print" || ctx.mode === "json") {
@@ -233,8 +244,10 @@ export function createMonitorExtension(timing: Partial<MonitorTiming> = {}) {
 		pi.registerTool({
 			name: "monitor_status",
 			label: "Monitor Status",
-			description: "Show latest progress and recent output for one or all monitors started with monitor_start. Reading a finished result acknowledges it and suppresses its pending completion notification.",
+			description: "Show progress and recent output for one or all monitors. Reading a finished monitor acknowledges its pending notification.",
 			promptSnippet: "Check background monitors",
+			exposure: MONITOR_EXPOSURE,
+			namespace: MONITOR_NAMESPACE,
 			parameters: StatusParams,
 			async execute(_toolCallId, params) {
 				const tail = Math.max(0, Math.min(100, Math.floor(params.tail_lines ?? 10)));
@@ -254,8 +267,10 @@ export function createMonitorExtension(timing: Partial<MonitorTiming> = {}) {
 		pi.registerTool({
 			name: "monitor_stop",
 			label: "Stop Monitor",
-			description: "Stop a monitor. A command started by the monitor is killed; a followed log's writer is left alone.",
+			description: "Stop a monitor. Kills a command it started; leaves a followed log's writer alone.",
 			promptSnippet: "Stop a background monitor",
+			exposure: MONITOR_EXPOSURE,
+			namespace: MONITOR_NAMESPACE,
 			parameters: StopParams,
 			async execute(_toolCallId, params) {
 				const monitor = find(params.id);

@@ -21,8 +21,12 @@ function harness(initialBranch: any[] = []) {
 	let idle = true;
 	let pending = false;
 	const sendMessage = vi.fn(() => { idle = false; });
-	const sendUserMessage = vi.fn(() => { idle = false; });
+	let activeTools = ["read", "bash", "edit", "write"];
+	let activeToolsAtKickoff: string[] | undefined;
+	const sendUserMessage = vi.fn(() => { idle = false; activeToolsAtKickoff = [...activeTools]; });
 	const pi = {
+		getActiveTools: () => [...activeTools],
+		setActiveTools: vi.fn((names: string[]) => { activeTools = [...names]; }),
 		on: (event: string, handler: any) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
 		registerTool: (definition: any) => { tool = definition; },
 		registerCommand: vi.fn((name: string, command: any) => commands.set(name, command)),
@@ -58,6 +62,9 @@ function harness(initialBranch: any[] = []) {
 	return {
 		handlers, commands, tool, ctx, emit, runCommand,
 		appendEntry: pi.appendEntry, sendMessage, sendUserMessage, emitBus: pi.events.emit,
+		activeTools: () => [...activeTools],
+		activeToolsAtKickoff: () => activeToolsAtKickoff,
+		setActiveTools: (names: string[]) => { activeTools = [...names]; },
 		setBranch(next: any[]) { branch = next; },
 		setIdle(next: boolean) { idle = next; },
 		setPending(next: boolean) { pending = next; },
@@ -231,6 +238,70 @@ describe("goal adapter boundaries", () => {
 		h.sendMessage.mockClear();
 		h.emitBus("session-compaction:state", { inProgress: false, source: "turn_end", resumesRun: false, succeeded: true });
 		expect(h.sendMessage).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("goal tool activation", () => {
+	it("registers the goal tool inactive and declares it only while a goal is active", async () => {
+		const h = harness();
+		expect(h.tool.defaultActive).toBe(false);
+		await h.emit("session_start");
+		expect(h.activeTools()).not.toContain("goal");
+
+		await h.runCommand("Write the docs");
+		expect(h.activeTools()).toContain("goal");
+		expect(h.activeToolsAtKickoff()).toContain("goal");
+
+		await h.runCommand("pause");
+		expect(h.activeTools()).not.toContain("goal");
+		expect(h.activeTools()).toEqual(["read", "bash", "edit", "write"]);
+
+		await h.runCommand("resume");
+		expect(h.activeTools()).toContain("goal");
+
+		await h.runCommand("clear");
+		expect(h.activeTools()).not.toContain("goal");
+	});
+
+	it("declares the tool for an active goal restored at session start, but not for a paused one", async () => {
+		const active = harness([activeGoalEntry(), runtimeEntry()]);
+		await active.emit("session_start");
+		expect(active.activeTools()).toContain("goal");
+
+		const paused = harness([activeGoalEntry("Ship the release", "paused")]);
+		await paused.emit("session_start");
+		expect(paused.activeTools()).not.toContain("goal");
+	});
+
+	it("re-declares the tool before a run when another extension restored a tool set without it", async () => {
+		const h = harness([activeGoalEntry(), runtimeEntry()]);
+		await h.emit("session_start");
+		h.setActiveTools(["read", "plan_bash"]);
+		await h.emit("before_agent_start", { systemPrompt: "base", systemPromptOptions: { sections: {} } });
+		expect(h.activeTools()).toEqual(["read", "plan_bash", "goal"]);
+	});
+
+	it("puts the goal protocol in a prompt section instead of forcing the prompt", async () => {
+		const h = harness([activeGoalEntry(), runtimeEntry()]);
+		await h.emit("session_start");
+		const systemPromptOptions = { sections: { codemode: "Namespaces: monitor" } as Record<string, string> };
+		const result = await h.emit("before_agent_start", { systemPrompt: "base", systemPromptOptions });
+		expect(result).toBeUndefined();
+		expect(systemPromptOptions.sections.goal).toContain("## Active Goal");
+		expect(systemPromptOptions.sections.codemode).toBe("Namespaces: monitor");
+
+		await h.runCommand("clear");
+		await h.emit("before_agent_start", { systemPrompt: "base", systemPromptOptions });
+		expect(systemPromptOptions.sections).not.toHaveProperty("goal");
+	});
+
+	it("withdraws the tool when the branch changes to one without a goal", async () => {
+		const h = harness([activeGoalEntry(), runtimeEntry()]);
+		await h.emit("session_start");
+		expect(h.activeTools()).toContain("goal");
+		h.setBranch([]);
+		await h.emit("session_tree");
+		expect(h.activeTools()).not.toContain("goal");
 	});
 });
 

@@ -181,7 +181,7 @@ describe("Plan Mode tool policy integration", () => {
 
 		expect(stores.createModelSelectionPersistence).toHaveBeenCalledTimes(2);
 		const [prompt] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(prompt.systemPrompt).toBe("BASE");
+		expect(prompt).toBeUndefined();
 		expect(harness.getActiveToolNames()).toContain("plan_bash");
 	});
 
@@ -366,7 +366,7 @@ describe("Plan Mode tool policy integration", () => {
 		expect(harness.getActiveToolNames()).toContain("bash");
 		expect(harness.getActiveToolNames()).not.toContain("plan_bash");
 		const [promptResult] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(promptResult.systemPrompt).toBe("BASE");
+		expect(promptResult).toBeUndefined();
 		expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
 			content: "This is an internal marker, user has changed to default mode",
 		}));
@@ -1017,7 +1017,7 @@ describe("stale work across branch changes", () => {
 		expect(harness.setStatus).not.toHaveBeenCalledWith("plan", expect.anything());
 	});
 
-	it("returns the original system prompt when branch reconstruction invalidates the awaited transition", async () => {
+	it("leaves the system prompt alone when branch reconstruction invalidates the awaited transition", async () => {
 		const { harness, load, pendingProfile } = createHarnessWithDeferredProfileLoad();
 		await harness.emit("session_start", { type: "session_start", reason: "startup" });
 
@@ -1028,7 +1028,7 @@ describe("stale work across branch changes", () => {
 		pendingProfile.resolve(undefined);
 
 		const [promptResult] = await promptConstruction;
-		expect(promptResult.systemPrompt).toBe("BASE");
+		expect(promptResult).toBeUndefined();
 		await Promise.all([entry, reconstruction]);
 	});
 });

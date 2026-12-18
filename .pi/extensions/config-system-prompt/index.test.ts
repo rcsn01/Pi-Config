@@ -5,15 +5,18 @@ import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import extension from "./index.ts";
 
+type PromptOptions = {
+	customPrompt?: string;
+	selectedTools?: string[];
+	toolSnippets?: Record<string, string>;
+	promptGuidelines?: string[];
+	sections: Record<string, string>;
+};
+
 type BeforeAgentStartHandler = (event: {
 	systemPrompt: string;
-	systemPromptOptions: {
-		customPrompt?: string;
-		selectedTools?: string[];
-		toolSnippets?: Record<string, string>;
-		promptGuidelines?: string[];
-	};
-}) => { systemPrompt: string } | undefined | void;
+	systemPromptOptions: PromptOptions;
+}) => unknown;
 
 function createPi() {
 	const handlers = new Map<string, BeforeAgentStartHandler[]>();
@@ -35,15 +38,19 @@ function createPi() {
 const BASE_PROMPT =
 	"You are an executor coding agent.\n\n<cwd>\n/tmp/probe\n</cwd>";
 
-const OPTIONS = {
-	customPrompt: "You are an executor coding agent.",
-	selectedTools: ["read", "bash"],
-	toolSnippets: {
-		read: "Read file contents",
-		bash: "Execute bash commands (ls, grep, find, etc.)",
-	},
-	promptGuidelines: ["Use read to examine files instead of cat or sed."],
-};
+function options(overrides: Partial<PromptOptions> = {}): PromptOptions {
+	return {
+		customPrompt: "You are an executor coding agent.",
+		selectedTools: ["read", "bash"],
+		toolSnippets: {
+			read: "Read file contents",
+			bash: "Execute bash commands (ls, grep, find, etc.)",
+		},
+		promptGuidelines: ["Use read to examine files instead of cat or sed."],
+		sections: {},
+		...overrides,
+	};
+}
 
 function loadHandler() {
 	const pi = createPi();
@@ -54,39 +61,47 @@ function loadHandler() {
 }
 
 describe("before_agent_start handler", () => {
-	it("injects only the guidelines section when a custom prompt replaced the default build", () => {
+	it("adds the guidelines as a prompt section instead of forcing the prompt", () => {
 		const handler = loadHandler();
-		const result = handler({ systemPrompt: BASE_PROMPT, systemPromptOptions: OPTIONS });
-		expect(result).toBeDefined();
-		expect(result!.systemPrompt).toContain("<tool_guidelines>\n<rules>\n");
-		expect(result!.systemPrompt).toContain("- Use read to examine files instead of cat or sed.");
-		expect(result!.systemPrompt).toContain("- Use bash for file operations like ls, rg, find");
-		expect(result!.systemPrompt).toContain("</rules>\n</tool_guidelines>\n\n<cwd>\n/tmp/probe\n</cwd>");
-		expect(result!.systemPrompt.startsWith(BASE_PROMPT.slice(0, 30))).toBe(true);
-	});
-
-	it("injects no tool list (tool discovery rides on payload schemas)", () => {
-		const handler = loadHandler();
-		const result = handler({ systemPrompt: BASE_PROMPT, systemPromptOptions: OPTIONS });
-		expect(result!.systemPrompt).not.toContain("Available tools:");
-		expect(result!.systemPrompt).not.toContain("- read: Read file contents");
-	});
-
-	it("does nothing when no custom prompt is set (pi already rendered the guidelines)", () => {
-		const handler = loadHandler();
-		const result = handler({
-			systemPrompt: BASE_PROMPT,
-			systemPromptOptions: { ...OPTIONS, customPrompt: undefined },
-		});
+		const systemPromptOptions = options();
+		const result = handler({ systemPrompt: BASE_PROMPT, systemPromptOptions });
 		expect(result).toBeUndefined();
+		const section = systemPromptOptions.sections.tool_guidelines;
+		expect(section.startsWith("<rules>\n")).toBe(true);
+		expect(section.endsWith("\n</rules>")).toBe(true);
+		expect(section).toContain("- Use read to examine files instead of cat or sed.");
+		expect(section).toContain("- Use bash for file operations like ls, rg, find");
 	});
 
-	it("returns undefined when the prompt is already up to date (double handler run)", () => {
+	it("keeps sections other extensions added", () => {
 		const handler = loadHandler();
-		const first = handler({ systemPrompt: BASE_PROMPT, systemPromptOptions: OPTIONS });
-		expect(first).toBeDefined();
-		const second = handler({ systemPrompt: first!.systemPrompt, systemPromptOptions: OPTIONS });
-		expect(second).toBeUndefined();
+		const systemPromptOptions = options({ sections: { codemode: "Namespaces: monitor" } });
+		handler({ systemPrompt: BASE_PROMPT, systemPromptOptions });
+		expect(systemPromptOptions.sections.codemode).toBe("Namespaces: monitor");
+	});
+
+	it("adds no tool list (tool discovery rides on payload schemas)", () => {
+		const handler = loadHandler();
+		const systemPromptOptions = options();
+		handler({ systemPrompt: BASE_PROMPT, systemPromptOptions });
+		expect(systemPromptOptions.sections.tool_guidelines).not.toContain("Available tools:");
+		expect(systemPromptOptions.sections.tool_guidelines).not.toContain("- read: Read file contents");
+	});
+
+	it("removes the section when no custom prompt is set (pi already rendered the guidelines)", () => {
+		const handler = loadHandler();
+		const systemPromptOptions = options({ customPrompt: undefined, sections: { tool_guidelines: "stale" } });
+		expect(handler({ systemPrompt: BASE_PROMPT, systemPromptOptions })).toBeUndefined();
+		expect(systemPromptOptions.sections).not.toHaveProperty("tool_guidelines");
+	});
+
+	it("is stable under a repeated handler run", () => {
+		const handler = loadHandler();
+		const systemPromptOptions = options();
+		handler({ systemPrompt: BASE_PROMPT, systemPromptOptions });
+		const first = systemPromptOptions.sections.tool_guidelines;
+		handler({ systemPrompt: BASE_PROMPT, systemPromptOptions });
+		expect(systemPromptOptions.sections.tool_guidelines).toBe(first);
 	});
 });
 

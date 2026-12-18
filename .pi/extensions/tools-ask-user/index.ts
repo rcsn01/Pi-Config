@@ -51,7 +51,7 @@ export const NONE_OF_THE_ABOVE: AskUserOption = {
 };
 
 export const AskUserOptionSchema = Type.Object({
-	label: Type.String({ description: "Short option label shown to the user; do not use ‘None of the above’" }),
+	label: Type.String({ description: "Short option label shown to the user" }),
 	description: Type.Optional(Type.String({ description: "Optional explanation shown next to the option" })),
 });
 
@@ -61,7 +61,7 @@ export const AskUserQuestionSchema = Type.Object({
 	options: Type.Array(AskUserOptionSchema, {
 		minItems: 3,
 		maxItems: 3,
-		description: "Exactly three meaningful options; do not include ‘None of the above’ because it is added automatically",
+		description: "Three distinct options. The tool adds ‘None of the above’ itself, so do not include it.",
 	}),
 	recommended: Type.Optional(Type.String({ description: "Optional label of the recommended option" })),
 });
@@ -70,7 +70,7 @@ export const AskUserParams = Type.Object({
 	questions: Type.Array(AskUserQuestionSchema, {
 		minItems: 1,
 		maxItems: 3,
-		description: "One to three multiple-choice clarification questions",
+		description: "The clarification questions",
 	}),
 });
 
@@ -256,7 +256,7 @@ export function createAskUserTool(): ToolDefinition<typeof AskUserParams, AskUse
 		name: "ask_user",
 		label: "Ask User",
 		description:
-			"Ask the user 1-3 concise multiple-choice questions. Use only when missing user input materially affects the work: first inspect available context, since exploration can often answer the question, and recommend a default when appropriate. Provide exactly three meaningful options per question and never generate ‘None of the above’; the tool adds it automatically as option 4.",
+			"Ask the user 1-3 multiple-choice questions when missing input materially changes the work and exploring the context cannot answer it. Recommend a default when there is one.",
 		promptSnippet: "Ask concise multiple-choice clarification questions",
 		parameters: AskUserParams,
 		executionMode: "sequential",

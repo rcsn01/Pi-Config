@@ -24,6 +24,10 @@ import {
 	type GoalState,
 } from "./goal-state.ts";
 
+const GOAL_TOOL_NAME = "goal";
+/** Prompt section holding the goal protocol while a goal exists. */
+export const GOAL_PROMPT_SECTION = "goal";
+
 const isGoalFailureText = (text: string): boolean =>
 	/^(Cannot checkpoint|Cannot complete|Cannot block|Unknown action|No active goal)/.test(text);
 
@@ -162,6 +166,16 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	const lifecycle = createGoalLifecycle({ now: Date.now });
 	let currentHost: GoalLifecycleHost | undefined;
 
+	// The goal tool is declared to the model only while a goal is active, so
+	// sessions without a goal do not pay for its schema on every request.
+	let goalToolWanted = false;
+	function syncGoalTool(): void {
+		const active = pi.getActiveTools();
+		const declared = active.includes(GOAL_TOOL_NAME);
+		if (goalToolWanted && !declared) pi.setActiveTools([...active, GOAL_TOOL_NAME]);
+		else if (!goalToolWanted && declared) pi.setActiveTools(active.filter((name) => name !== GOAL_TOOL_NAME));
+	}
+
 	function createHost(ctx: ExtensionContext): GoalLifecycleHost {
 		const host: GoalLifecycleHost = {
 			confirm: (title, body) => ctx.hasUI ? ctx.ui.confirm(title, body) : Promise.resolve(true),
@@ -172,6 +186,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				pi.appendEntry(GOAL_RUNTIME_CUSTOM_TYPE, { ...snapshot });
 			},
 			updateWidget(goal) {
+				goalToolWanted = goal?.status === "active";
+				syncGoalTool();
 				if (!ctx.hasUI) return;
 				const ownsWidget = () => currentHost === host || currentHost === undefined;
 				if (!goal || goal.status === "cleared") {
@@ -239,16 +255,28 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		} finally {
 			if (currentHost === host) {
 				currentHost = undefined;
+				goalToolWanted = false;
 				removeCompactionListener?.();
 				removeCompactionListener = undefined;
 			}
 		}
 	});
 
+	// The goal protocol goes into a prompt section rather than a returned
+	// `systemPrompt`, which would force the whole prompt for the run and drop
+	// sections other extensions add.
 	pi.on("before_agent_start", async (event, _ctx) => {
+		const { sections } = event.systemPromptOptions;
 		const host = currentHost;
-		if (!host) return undefined;
-		return lifecycle.dispatch({ type: "agentPromptConstruction", systemPrompt: event.systemPrompt, host });
+		if (!host) {
+			delete sections[GOAL_PROMPT_SECTION];
+			return;
+		}
+		// Re-assert after other extensions (plan-mode) restore a saved tool set.
+		syncGoalTool();
+		const section = await lifecycle.dispatch({ type: "agentPromptConstruction", host });
+		if (section) sections[GOAL_PROMPT_SECTION] = section;
+		else delete sections[GOAL_PROMPT_SECTION];
 	});
 
 	pi.on("message_start", (event, _ctx) => {
@@ -272,9 +300,10 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerTool({
-		name: "goal",
+		name: GOAL_TOOL_NAME,
 		label: "Goal",
 		description: "Check or update a persistent goal's progress.",
+		defaultActive: false,
 		promptSnippet: "Track goal progress",
 		parameters: GoalToolParams,
 

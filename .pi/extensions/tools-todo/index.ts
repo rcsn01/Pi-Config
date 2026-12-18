@@ -24,7 +24,7 @@ import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { registerToolErrorHandler, renderToolSummary } from "../_shared/tool-result-ui.ts";
 import { fitUiLines, UI_GLYPHS } from "../_shared/ui-style.ts";
-import { buildActiveTodoPrompt } from "./todo-prompt.ts";
+import { buildActiveTodoPrompt, TODO_PROMPT_SECTION } from "./todo-prompt.ts";
 import {
 	applyTodoUpdate,
 	reconstructTodoState,
@@ -144,7 +144,7 @@ const TodoItemSchema = Type.Object({
 	status: Type.Optional(StringEnum(["pending", "in_progress", "completed", "cancelled"] as const, {
 		description: "Status (default: pending)",
 	})),
-	explanation: Type.Optional(Type.String({ description: "Reason for status change" })),
+	explanation: Type.Optional(Type.String({ description: "Evidence note for a completed or cancelled item" })),
 });
 
 const TodoParams = Type.Object({
@@ -308,15 +308,15 @@ export default function (pi: ExtensionAPI) {
 	// ── Inject active todo reminder into system prompt ──────────────────────
 	// This ensures the LLM always has access to its todo state,
 	// even after context compaction removes earlier conversation.
+	// A prompt section, not a returned `systemPrompt`: a forced prompt drops
+	// sections other extensions add and misses the cache whenever it changes.
 	pi.on("before_agent_start", async (event, _ctx) => {
+		const { sections } = event.systemPromptOptions;
 		const unfinished = todos.filter((todo) =>
 			todo.status === "pending" || todo.status === "in_progress"
 		);
-		if (unfinished.length === 0) return;
-
-		return {
-			systemPrompt: `${event.systemPrompt}\n\n${buildActiveTodoPrompt(unfinished)}`,
-		};
+		if (unfinished.length === 0) delete sections[TODO_PROMPT_SECTION];
+		else sections[TODO_PROMPT_SECTION] = buildActiveTodoPrompt(unfinished);
 	});
 
 	// ── Register the todo tool ──────────────────────────────────────────────
@@ -325,7 +325,7 @@ export default function (pi: ExtensionAPI) {
 		name: "todo",
 		label: "Todo",
 		description:
-			"Track non-trivial multi-step work with a structured todo list as a live progress ledger. Create the list before work begins. In Plan Mode, track only exploration, clarification, and plan preparation, then clear the list before the final plan. On updates, send the full list and reuse item IDs; keep exactly one item in_progress and complete items only after the corresponding work is done and checked. Keep items specific, preserve user commands verbatim. Update the list as the work progresses: in the same turn the evidence lands, send a full-list update — any tool result, test run, or commit that completes or invalidates an item must flip its status in that turn, never deferred to a later step. Mark completed and cancelled items with a one-line evidence note (the run, file, or commit that proves it). Before sending any final summary or report, reconcile the list so every item is resolved with its evidence note; a summary with a stale list is a process defect.",
+			"Live checklist for any task with more than one step. Create it before starting. Each update sends the full list with stable IDs and exactly one item in_progress. Flip an item's status in the same turn the evidence lands, with a one-line evidence note. In Plan Mode, track only exploration, clarification, and plan preparation, then clear the list before the final plan. Before the final answer, reconcile the list so every item is resolved.",
 		promptSnippet: "Track tasks",
 		parameters: TodoParams,
 

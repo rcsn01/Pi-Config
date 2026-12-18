@@ -253,7 +253,7 @@ belongs in a code comment or the extension's README.
   and cancellation, and parses its output. Two callers run git their own way on
   purpose: `tools-worktree` and one bounded remote fetch.
 - **Managed worktree policies.** `.pi/worktrees/` gets worktrees from two
-  places with different rules on purpose. The `worktree_create` tool rejects
+  places with different rules on purpose. The `/worktree create` command rejects
   bad ids and existing paths. The workflow runner cleans up ids and reuses
   existing paths when it resumes a run. Tests pin both behaviors, so don't
   merge them without a reason.

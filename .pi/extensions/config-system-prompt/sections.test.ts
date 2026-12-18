@@ -1,26 +1,36 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	buildGuidelines,
-	insertGuidelines,
-	stripGuidelines,
+	GUIDELINES_SECTION,
+	renderGuidelinesSection,
 	type GuidelineSource,
 } from "./sections.ts";
 
 const projectRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 /**
- * Parity target: the pi build the user actually runs (global install), NOT the
- * repo-pinned devDependency — their renderers can differ (0.84.1 lacks the
- * PowerShell guideline variants that 0.84.3 ships). File-path imports bypass
- * the package exports map. Skipped when the global install is unavailable.
+ * Parity target: the pi build the user actually runs (the managed install's
+ * current release), NOT the repo-pinned devDependency — their renderers can
+ * differ. File-path imports bypass the package exports map. Skipped when the
+ * managed install is unavailable.
  */
-const RUNTIME_PI_PROMPT = "/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js";
+function runtimePiPromptPath(): string | undefined {
+	try {
+		const installRoot = join(homedir(), ".pi", "agent", "install");
+		const version = readFileSync(join(installRoot, "current-version"), "utf-8").trim();
+		return join(installRoot, "releases", version, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "core", "system-prompt.js");
+	} catch {
+		return undefined;
+	}
+}
 let buildSystemPrompt: ((options: Record<string, unknown>) => string) | undefined;
 try {
-	({ buildSystemPrompt } = await import(/* @vite-ignore */ RUNTIME_PI_PROMPT));
+	const runtimePath = runtimePiPromptPath();
+	if (runtimePath) ({ buildSystemPrompt } = await import(/* @vite-ignore */ runtimePath));
 } catch {
 	buildSystemPrompt = undefined;
 }
@@ -33,16 +43,11 @@ const REAL_TOOLS = [
 	"write",
 	"advisor",
 	"ask_user",
-	"code_review",
-	"list_files",
 	"subagent",
 	"todo",
 	"ddg_fetch",
 	"ddg_search",
-	"worktree_create",
-	"worktree_list",
-	"worktree_remove",
-	"goal",
+	"codemode",
 ];
 
 const REAL_OPTIONS: GuidelineSource = {
@@ -152,42 +157,24 @@ describe("buildGuidelines (self-contained)", () => {
 	});
 });
 
-describe("insertGuidelines", () => {
-	const base = "PERSONA.\n\n<project_context>…</project_context>\n\n<cwd>\n/tmp/probe\n</cwd>";
-	const guidelines = buildGuidelines(REAL_OPTIONS);
-
-	it("inserts the section before the cwd section", () => {
-		const result = insertGuidelines(base, guidelines);
-		const blockIndex = result.indexOf("<tool_guidelines>");
-		const cwdIndex = result.indexOf("<cwd>");
-		expect(blockIndex).toBeGreaterThan(-1);
-		expect(cwdIndex).toBeGreaterThan(blockIndex);
-		expect(result).toContain("</rules>\n</tool_guidelines>\n\n<cwd>\n/tmp/probe");
+describe("guidelines section", () => {
+	it("wraps the rules in pi's rules tag", () => {
+		expect(renderGuidelinesSection("- A\n- B")).toBe("<rules>\n- A\n- B\n</rules>");
 	});
 
-	it("appends at the end when the cwd line is missing", () => {
-		const result = insertGuidelines("CUSTOM PROMPT WITHOUT CWD LINE\n", guidelines);
-		expect(result.endsWith("</tool_guidelines>\n")).toBe(true);
-		expect(result.startsWith("CUSTOM PROMPT WITHOUT CWD LINE\n\n<tool_guidelines>")).toBe(true);
-	});
-
-	it("is idempotent under repeated application", () => {
-		const once = insertGuidelines(base, guidelines);
-		const twice = insertGuidelines(once, guidelines);
-		expect(twice).toBe(once);
-		expect(once.split("<tool_guidelines>").length - 1).toBe(1);
-	});
-
-	it("inserts before the last cwd marker so quoted context cannot hijack placement", () => {
-		const tricky = `PERSONA.\ninstructions saying\n<cwd>\n/quoted/inside/context\n</cwd>\nmore text\n\n<cwd>\n/tmp/probe\n</cwd>`;
-		const result = insertGuidelines(tricky, guidelines);
-		expect(result).toContain("</tool_guidelines>\n\n<cwd>\n/tmp/probe");
-		expect(result).not.toContain("</tool_guidelines>\n\n<cwd>\n/quoted/inside/context");
-	});
-
-	it("stripGuidelines removes an injected block entirely", () => {
-		const withBlock = insertGuidelines(base, guidelines);
-		expect(stripGuidelines(withBlock)).toBe(base);
+	it.skipIf(!buildSystemPrompt)("renders as a tagged section after cwd and keeps other sections", () => {
+		const rules = buildGuidelines(REAL_OPTIONS);
+		const built = buildSystemPrompt!({
+			...REAL_OPTIONS,
+			customPrompt: "PERSONA.",
+			cwd: "/tmp/probe",
+			sections: { [GUIDELINES_SECTION]: renderGuidelinesSection(rules), codemode: "Namespaces: monitor" },
+		});
+		expect(built.startsWith("PERSONA.")).toBe(true);
+		expect(built).toContain(`<tool_guidelines>\n<rules>\n${rules}\n</rules>\n</tool_guidelines>`);
+		expect(built.indexOf("<tool_guidelines>")).toBeGreaterThan(built.indexOf("<cwd>"));
+		expect(built).toContain("<codemode>\nNamespaces: monitor\n</codemode>");
+		expect(built.split("<tool_guidelines>").length - 1).toBe(1);
 	});
 });
 

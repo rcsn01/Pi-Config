@@ -98,7 +98,7 @@ export type GoalLifecycleEvent =
 	| { type: "sessionStarted"; branch: readonly unknown[]; host: GoalLifecycleHost }
 	| { type: "branchChanged"; branch: readonly unknown[]; host: GoalLifecycleHost }
 	| { type: "sessionStopping"; host: GoalLifecycleHost }
-	| { type: "agentPromptConstruction"; systemPrompt: string; host: GoalLifecycleHost }
+	| { type: "agentPromptConstruction"; host: GoalLifecycleHost }
 	| { type: "messageStarted"; role?: string; customType?: string; goalId?: string; host: GoalLifecycleHost }
 	| { type: "turnEnded"; observation: GoalTurnObservation; host: GoalLifecycleHost }
 	| { type: "agentSettled"; host: GoalLifecycleHost }
@@ -108,7 +108,7 @@ export type GoalLifecycleEvent =
 
 export type GoalLifecycleResult<E extends GoalLifecycleEvent> =
 	E extends { type: "agentPromptConstruction" }
-		? { systemPrompt?: string } | undefined
+		? string | undefined
 		: E extends { type: "toolRequested" }
 			? GoalToolOutcome
 			: void;
@@ -355,8 +355,7 @@ export function createGoalLifecycle(dependencies: GoalLifecycleDependencies = {}
 
 		switch (event.type) {
 			case "agentPromptConstruction": {
-				const addendum = goalPromptAddendum(goal);
-				return (addendum ? { systemPrompt: `${event.systemPrompt}\n\n${addendum}` } : undefined) as GoalLifecycleResult<E>;
+				return (goalPromptAddendum(goal) ?? undefined) as GoalLifecycleResult<E>;
 			}
 			case "messageStarted":
 				if (event.role === "custom" && event.customType === GOAL_CONTINUATION_CUSTOM_TYPE &&

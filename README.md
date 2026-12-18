@@ -172,7 +172,9 @@ for limits, cancellation, and Plan Mode restrictions.
 
 Use `bash` when the next step needs a command's result. Use `monitor_start`
 only when useful independent work can overlap, or the user requests ongoing
-observation. Command monitors report once on exit or expiry, not on intermediate
+observation. The monitor tools are deferred, so they cost no schema tokens per
+request: codemode scripts call `tools.monitor_start(...)` and look them up with
+`api("monitor")`. Command monitors report once on exit or expiry, not on intermediate
 alerts. Log watches require `done`, a `pid`, or explicit `continuous: true`.
 They stop on the first failure or success match by default. Continuous mode
 keeps watching after alerts and is only for user-requested ongoing monitoring;
