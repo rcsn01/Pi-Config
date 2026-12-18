@@ -80,7 +80,7 @@ The dashboard organizes known payloads as OpenAI Completions, OpenAI Responses, 
 
 Usage totals come from Pi's finalized normalized provider usage. For known prefix-cache payload families, section-level cache placement is an estimate based on the aggregate cache count and payload order. Hidden wrappers, tokenizer differences, and cache-boundary rounding prevent exact attribution to individual sections. Unknown API payloads still show usage totals but do not get section-level cache placement.
 
-Capture remains observation-only and keeps complete records in memory under fixed per-record and total limits. Reaching either limit pauses capture rather than truncating a record. The dashboard listens only on localhost and requires the capability token in the generated URL.
+Capture remains observation-only and never truncates a record. It keeps each distinct piece of a payload (a tool, the system prompt, a message) once in memory, so a long session costs about as much as its longest request rather than the sum of all of them. Records are capped at 500 requests and 256 MB in total; past either limit the oldest requests are dropped and capture continues. A single request over 64 MB is skipped with a notice. The page polls only for changed rows and stops polling while its tab is hidden. The dashboard listens only on localhost and requires the capability token in the generated URL.
 
 ## Reasoning-effort prompt-cache diagnostic
 

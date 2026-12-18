@@ -10,11 +10,12 @@ import {
 	type AnalysisEvent,
 	type AnalysisRecord,
 	type AnalysisRecordSummary,
+	type AnalysisSummaryQuery,
 } from "./analysis-capture.ts";
 import type { AnalysisServer } from "./server.ts";
 import { createAnalysisServer } from "./server.ts";
 
-export type { AnalysisEvent, AnalysisRecord, AnalysisRecordSummary } from "./analysis-capture.ts";
+export type { AnalysisEvent, AnalysisRecord, AnalysisRecordSummary, AnalysisSummaryQuery } from "./analysis-capture.ts";
 
 export interface AnalysisSummary extends AnalysisCaptureSummary {
 	activatedAt?: number;
@@ -29,14 +30,14 @@ export interface AnalysisRuntime {
 export interface AnalysisRuntimeStore extends AnalysisRuntime {
 	isActive(): boolean;
 	setNotify(notify?: (message: string) => void): void;
-	getSummary(): AnalysisSummary;
+	getSummary(query?: AnalysisSummaryQuery): AnalysisSummary;
 	getRecord(sequence: number): AnalysisRecord | undefined;
 	clear(): void;
 }
 
 export interface RuntimeOptions extends AnalysisCaptureOptions {
 	serverFactory?: (source: {
-		getSummary: () => AnalysisSummary;
+		getSummary: (query?: AnalysisSummaryQuery) => AnalysisSummary;
 		getRecord: (sequence: number) => AnalysisRecord | undefined;
 		clear: () => void;
 	}) => AnalysisServer;
@@ -49,11 +50,12 @@ export function createAnalysisRuntime(options: RuntimeOptions = {}): AnalysisRun
 	const capture = createAnalysisCapture({
 		maxRecordBytes: options.maxRecordBytes,
 		maxTotalBytes: options.maxTotalBytes,
+		maxRecords: options.maxRecords,
 		now,
 		notify: (message) => notify?.(message),
 	});
 
-	const getSummary = (): AnalysisSummary => ({ activatedAt, ...capture.getSummary() });
+	const getSummary = (query?: AnalysisSummaryQuery): AnalysisSummary => ({ activatedAt, ...capture.getSummary(query) });
 	const source = { getSummary, getRecord: capture.getRecord, clear: capture.clear };
 
 	const lifecycle = createDashboardRuntimeLifecycle({

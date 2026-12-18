@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzePayload, normalizeUsage, reconcileCacheSections, serializeJson, supportsPrefixCacheEstimate } from "./payload.ts";
+import { analyzePayload, apiLabelFor, normalizeUsage, reconcileCacheSections, supportsPrefixCacheEstimate } from "./payload.ts";
 
 describe("analysis payload views", () => {
 	it("labels OpenAI Completions payloads", () => {
@@ -32,6 +32,15 @@ describe("analysis payload views", () => {
 				["reasoning", "/input/1"], ["option", "/reasoning"],
 			]));
 		}
+	});
+
+	it("lists every top-level key outside the prompt, tools, and conversation as a request parameter", () => {
+		const analysis = analyzePayload("anthropic-messages", {
+			model: "claude-test", max_tokens: 1000, system: "rules", messages: [], thinking: { type: "adaptive" }, betas: ["x"],
+		});
+		expect(analysis.sections.filter((row) => row.kind === "option").map((row) => [row.label, row.pointer])).toEqual([
+			["model", "/model"], ["max_tokens", "/max_tokens"], ["thinking", "/thinking"], ["betas", "/betas"],
+		]);
 	});
 
 	it("labels Anthropic Messages in prefix order", () => {
@@ -77,9 +86,9 @@ describe("analysis payload views", () => {
 		expect(usage!.cost.total).toBe(10);
 	});
 
-	it("serializes without truncation or redaction and diagnoses unsupported JSON", () => {
-		const secret = "sk-synthetic-" + "x".repeat(1000);
-		expect(serializeJson({ secret }).json).toContain(secret);
-		expect(serializeJson({ value: 1n }).diagnostic).toContain("serialization failed");
+	it("labels APIs the same way the section parser does", () => {
+		for (const api of ["pi-compaction", "openai-completions", "openai-responses", "anthropic-messages", "custom-api"]) {
+			expect(apiLabelFor(api)).toBe(analyzePayload(api, { model: "m" }).apiLabel);
+		}
 	});
 });
