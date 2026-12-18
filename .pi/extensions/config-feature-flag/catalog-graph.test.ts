@@ -56,8 +56,8 @@ describe("explicit extension dependency policy", () => {
 		const catalog = loadExtensionCatalog(repositoryRoot);
 		expect(catalog.extensions["tools-subagents"]?.requires).toContain("policy-permissions");
 		expect(catalog.extensions["tools-worktree"]?.requires).toEqual(["policy-permissions"]);
-		expect(catalog.extensions["workflows-goal"]?.requires).toEqual(["policy-permissions"]);
-		expect(catalog.extensions["workflows-plan"]?.requires).toEqual(["policy-permissions", "tools-ask-user"]);
+		expect(catalog.extensions["goal-mode"]?.requires).toEqual(["policy-permissions"]);
+		expect(catalog.extensions["plan-mode"]?.requires).toEqual(["policy-permissions", "tools-ask-user"]);
 		expect(catalog.extensions["integration-fleet"]?.requires).toEqual([
 			"policy-permissions",
 			"tools-subagents",
@@ -67,14 +67,14 @@ describe("explicit extension dependency policy", () => {
 
 	it("keeps Fleet and Goal mutually exclusive", () => {
 		const catalog = loadExtensionCatalog(repositoryRoot);
-		expect(catalog.extensions["integration-fleet"]?.conflicts).toContain("workflows-goal");
-		expect(catalog.extensions["workflows-goal"]?.conflicts).toContain("integration-fleet");
+		expect(catalog.extensions["integration-fleet"]?.conflicts).toContain("goal-mode");
+		expect(catalog.extensions["goal-mode"]?.conflicts).toContain("integration-fleet");
 	});
 
 	it("keeps Goal and Plan Mode mutually exclusive", () => {
 		const catalog = loadExtensionCatalog(repositoryRoot);
-		expect(catalog.extensions["workflows-goal"]?.conflicts).toContain("workflows-plan");
-		expect(catalog.extensions["workflows-plan"]?.conflicts).toContain("workflows-goal");
+		expect(catalog.extensions["goal-mode"]?.conflicts).toContain("plan-mode");
+		expect(catalog.extensions["plan-mode"]?.conflicts).toContain("goal-mode");
 	});
 });
 

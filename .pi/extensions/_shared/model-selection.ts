@@ -257,7 +257,7 @@ export function selectionModeFromEntries(entries: readonly unknown[]): ModelSele
 		if (entry?.type !== "custom" || entry.customType !== PLAN_STATE_ENTRY_TYPE) continue;
 		const data = entry.data as { mode?: unknown; active?: unknown } | undefined;
 		if (!data) return "normal";
-		// Current workflows-plan entries record the mode; legacy entries recorded
+		// Current plan-mode entries record the mode; legacy entries recorded
 		// a boolean. Read both so plan-mode picks land in the plan slot.
 		if (data.mode === "plan") return "plan";
 		if (data.mode === "default") return "normal";

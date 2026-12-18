@@ -31,7 +31,7 @@ export const SESSION_PROFILE_ADAPTER_ORDER = [
 	"tools-advisor",
 	"tools-subagents",
 	"ui-model-selector",
-	"workflows-plan",
+	"plan-mode",
 ] as const;
 
 export type SessionProfileAdapterName = typeof SESSION_PROFILE_ADAPTER_ORDER[number];

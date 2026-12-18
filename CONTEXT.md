@@ -163,10 +163,10 @@ belongs in a code comment or the extension's README.
 
 ## Plan mode
 
-- **Plan Mode lifecycle.** The core of `workflows-plan`. Turns plan mode on and
+- **Plan Mode lifecycle.** The core of `plan-mode`. Turns plan mode on and
   off, switches to the plan profile and back, limits the available tools, and
   tracks the proposed plan and its review.
-- **Plan profile transition.** `workflows-plan/plan-profile-transition.ts`.
+- **Plan profile transition.** `plan-mode/plan-profile-transition.ts`.
   Switches to a profile and saves it. If saving fails after the switch, it
   switches back to the previous profile and reports both errors.
 - **Plan selection transition.** A flag that is set while plan mode is changing
@@ -326,18 +326,18 @@ belongs in a code comment or the extension's README.
 
 ## Goals
 
-- **Goal state module.** `workflows-goal/goal-state.ts`. The saved goal and its
+- **Goal state module.** `goal-mode/goal-state.ts`. The saved goal and its
   status changes: set, pause, resume, edit, checkpoint, complete, block, hit a
   limit, and clear.
-- **Goal runtime module.** `workflows-goal/goal-runtime.ts`. Counts automatic
+- **Goal runtime module.** `goal-mode/goal-runtime.ts`. Counts automatic
   continuation runs, decides whether the last run made progress, and decides
   whether to continue, skip, or stop.
-- **Goal continuation lifecycle.** `workflows-goal/goal-lifecycle.ts`. Rebuilds
+- **Goal continuation lifecycle.** `goal-mode/goal-lifecycle.ts`. Rebuilds
   the goal when a session loads and sends at most one continuation message
   after each agent run.
-- **Goal Pi adapter.** `workflows-goal/index.ts`. Registers the `/goal`
+- **Goal Pi adapter.** `goal-mode/index.ts`. Registers the `/goal`
   command, the `goal` tool, and the status widget with pi.
-- **Goal command module.** `workflows-goal/goal-commands.ts`. Parses `/goal`
+- **Goal command module.** `goal-mode/goal-commands.ts`. Parses `/goal`
   subcommands and picks the reply message. It asks for confirmation before
   replacing an existing goal. The prompt text that tells the agent about the
   goal is in `goal-prompts.ts`.

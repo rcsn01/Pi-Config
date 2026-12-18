@@ -69,7 +69,7 @@
 			"pack": "excluded",
 			"defaultEnabled": false,
 			"requires": ["policy-permissions", "tools-subagents", "tools-worktree"],
-			"conflicts": ["workflows-goal"]
+			"conflicts": ["goal-mode"]
 		},
 		"integration-plane": {
 			"displayName": "Plane Integration",
@@ -309,19 +309,19 @@
 			"requires": ["tools-subagents"],
 			"conflicts": []
 		},
-		"workflows-goal": {
+		"goal-mode": {
 			"displayName": "Goal Mode",
 			"pack": "autonomy",
 			"defaultEnabled": false,
 			"requires": ["policy-permissions"],
-			"conflicts": ["integration-fleet", "workflows-plan"]
+			"conflicts": ["integration-fleet", "plan-mode"]
 		},
-		"workflows-plan": {
+		"plan-mode": {
 			"displayName": "Plan Mode",
 			"pack": "planning",
 			"defaultEnabled": false,
 			"requires": ["policy-permissions", "tools-ask-user"],
-			"conflicts": ["workflows-goal"]
+			"conflicts": ["goal-mode"]
 		},
 		"workflows-side-conversation": {
 			"displayName": "Side Conversation",
