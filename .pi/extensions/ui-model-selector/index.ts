@@ -33,6 +33,7 @@ import {
 	type ModelSelectionLifecycleNotice,
 	type ModelSelectionLifecycleOutcome,
 } from "./model-selection-lifecycle.ts";
+import { declareModelSelectorSlots } from "./profile-slots.ts";
 
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -124,6 +125,7 @@ export function createModelSelectorExtension(
 	const settingsPath = dependencies.settingsPath ?? PROJECT_SETTINGS_PATH;
 	const persistenceFactory = dependencies.createModelSelectionPersistence ?? createModelSelectionPersistence;
 	return function modelSelectorExtension(pi: ExtensionAPI) {
+		declareModelSelectorSlots({ createPersistence: persistenceFactory });
 		let activeLifecycle: ModelSelectionLifecycle | undefined;
 		const editorLifetime = createSessionEditorLifetime(pi);
 

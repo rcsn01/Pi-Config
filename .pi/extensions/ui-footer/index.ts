@@ -1,8 +1,32 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import * as path from "node:path";
-import { getStatusRegistry, type StatusRegistry } from "../_shared/status-registry.ts";
-import { collectUsageSnapshot, normalizeContextUsage } from "../_shared/usage.ts";
+import { getStatusRegistry, type StatusPlacement, type StatusRegistry } from "../_shared/status-registry.ts";
+import { normalizeContextUsage } from "../_shared/usage.ts";
+import { mainAgentCacheExpiry } from "../_shared/prompt-cache.ts";
+import { formatRemaining } from "./cache-timer.ts";
+
+const CONTEXT_BAR_WIDTH = 10;
+const CACHE_WARNING_MS = 60_000;
+
+function formatContextBar(percent: number): string {
+	const filled = Math.min(CONTEXT_BAR_WIDTH, Math.max(0, Math.round((percent / 100) * CONTEXT_BAR_WIDTH)));
+	return "█".repeat(filled) + "░".repeat(CONTEXT_BAR_WIDTH - filled);
+}
+
+type CacheTimer = { label: string; remainingMs: number };
+
+/** Countdown until the prompt cache of the current model expires; undefined when nothing is cached. */
+function cacheTimer(ctx: ExtensionContext, now: number): CacheTimer | undefined {
+	if (!ctx.model) return undefined;
+	const expiry = mainAgentCacheExpiry(ctx.sessionManager.getEntries(), ctx.model);
+	if (!expiry) return undefined;
+	const remainingMs = expiry.touchedAt + expiry.ttlMs - now;
+	return {
+		remainingMs,
+		label: remainingMs > 0 ? `cache ${formatRemaining(remainingMs)}` : "cache expired",
+	};
+}
 
 function sanitizeStatusText(text: string): string {
 	return text
@@ -11,39 +35,49 @@ function sanitizeStatusText(text: string): string {
 		.trim();
 }
 
-function formatExtensionStatusLine(
+/** Sanitized, styled, ordered extension statuses joined per footer placement. */
+function groupStatuses(
 	statuses: ReadonlyMap<string, string>,
-	width: number,
-	ellipsis: string,
 	theme: Theme,
 	registry: StatusRegistry,
-): string {
-	const targetWidth = Math.max(0, width);
-	if (targetWidth === 0) return "";
-
+): Record<StatusPlacement, string> {
+	const groups: Record<StatusPlacement, string[]> = { left: [], right: [], stats: [] };
 	const entries = Array.from(statuses.entries())
-		.sort(([left], [right]) => (registry.order(left) - registry.order(right)) || left.localeCompare(right))
-		.map(([key, text]) => [key, sanitizeStatusText(text)] as const)
-		.filter(([, text]) => Boolean(text));
-	const left = entries
-		.filter(([key]) => registry.placement(key) === "left")
-		.map(([key, text]) => theme.fg(registry.style(key), text))
-		.join(" | ");
-	const right = entries
-		.filter(([key]) => registry.placement(key) === "right")
-		.map(([key, text]) => theme.fg(registry.style(key), text))
-		.join(" | ");
+		.sort(([left], [right]) => (registry.order(left) - registry.order(right)) || left.localeCompare(right));
+	for (const [key, raw] of entries) {
+		const text = sanitizeStatusText(raw);
+		if (text) groups[registry.placement(key)].push(theme.fg(registry.style(key), text));
+	}
+	return { left: groups.left.join(" | "), right: groups.right.join(" | "), stats: groups.stats.join(" | ") };
+}
 
-	if (!right) return truncateToWidth(left, targetWidth, ellipsis);
+/**
+ * One footer row with `left` at the start and `right` flush with the end,
+ * separated by at least two spaces. When both do not fit, the `keep` side
+ * stays whole and the other side is truncated or dropped.
+ */
+function alignRow(left: string, right: string, width: number, ellipsis: string, keep: "left" | "right"): string {
+	if (width <= 0) return "";
+	if (!right) return truncateToWidth(left, width, ellipsis);
+	if (!left) {
+		const rightText = truncateToWidth(right, width, ellipsis);
+		return " ".repeat(width - visibleWidth(rightText)) + rightText;
+	}
 
-	const rightText = truncateToWidth(right, targetWidth, ellipsis);
-	const rightWidth = visibleWidth(rightText);
-	if (rightWidth >= targetWidth) return rightText;
-	if (!left) return " ".repeat(targetWidth - rightWidth) + rightText;
-
-	const leftText = truncateToWidth(left, Math.max(0, targetWidth - rightWidth - 1), ellipsis);
-	const gap = Math.max(1, targetWidth - visibleWidth(leftText) - rightWidth);
-	return `${leftText}${" ".repeat(gap)}${rightText}`;
+	let leftText: string;
+	let rightText: string;
+	if (keep === "right") {
+		rightText = truncateToWidth(right, width, ellipsis);
+		const available = width - visibleWidth(rightText) - 2;
+		if (available <= 0) return " ".repeat(width - visibleWidth(rightText)) + rightText;
+		leftText = truncateToWidth(left, available, ellipsis);
+	} else {
+		leftText = truncateToWidth(left, width, ellipsis);
+		const available = width - visibleWidth(leftText) - 2;
+		if (available <= 0) return leftText;
+		rightText = truncateToWidth(right, available, ellipsis);
+	}
+	return leftText + " ".repeat(width - visibleWidth(leftText) - visibleWidth(rightText)) + rightText;
 }
 
 function formatTokens(count: number): string {
@@ -70,99 +104,84 @@ function formatCwd(cwd: string): string {
 }
 
 function installFooter(pi: ExtensionAPI, ctx: ExtensionContext): void {
-	ctx.ui.setFooter((tui, theme, footerData) => ({
-		dispose: footerData.onBranchChange(() => tui.requestRender()),
-		invalidate() {},
-		render(width: number): string[] {
-			// Session-entry adapter: the footer reports cumulative usage over the
-			// append-only session history, not the compaction-aware context branch.
-			const usage = collectUsageSnapshot(ctx.sessionManager.getEntries()).session;
+	ctx.ui.setFooter((tui, theme, footerData) => {
+		const unsubscribeBranch = footerData.onBranchChange(() => tui.requestRender());
+		// The cache countdown changes every second without any session event, so
+		// re-render whenever its label changes.
+		let lastCacheLabel = cacheTimer(ctx, Date.now())?.label;
+		const ticker = setInterval(() => {
+			const label = cacheTimer(ctx, Date.now())?.label;
+			if (label === lastCacheLabel) return;
+			lastCacheLabel = label;
+			tui.requestRender();
+		}, 1000);
+		ticker.unref?.();
 
-			let pwd = formatCwd(ctx.sessionManager.getCwd());
-			const branch = footerData.getGitBranch();
-			if (branch) pwd = `${pwd} (${branch})`;
+		return {
+			dispose() {
+				clearInterval(ticker);
+				unsubscribeBranch();
+			},
+			invalidate() {},
+			render(width: number): string[] {
+				let pwd = formatCwd(ctx.sessionManager.getCwd());
+				const branch = footerData.getGitBranch();
+				if (branch) pwd = `${pwd} (${branch})`;
 
-			const sessionName = ctx.sessionManager.getSessionName();
-			if (sessionName) pwd = `${pwd} • ${sessionName}`;
+				const sessionName = ctx.sessionManager.getSessionName();
+				if (sessionName) pwd = `${pwd} • ${sessionName}`;
 
-			const statsParts: string[] = [];
-			if (usage.input) statsParts.push(`↑${formatTokens(usage.input)}`);
-			if (usage.output) statsParts.push(`↓${formatTokens(usage.output)}`);
-			if (usage.cacheRead) statsParts.push(`R${formatTokens(usage.cacheRead)}`);
-			if (usage.cacheWrite) statsParts.push(`W${formatTokens(usage.cacheWrite)}`);
-			if (usage.cost) statsParts.push(`$${usage.cost.toFixed(3)}`);
-
-			const contextUsage = normalizeContextUsage(ctx.getContextUsage(), ctx.model?.contextWindow);
-			const contextPercentValue = contextUsage.percent ?? 0;
-			const contextPercent = contextUsage.percent !== null
-				? contextPercentValue.toFixed(1)
-				: "?";
-			const contextDisplay = contextPercent === "?"
-				? `?/${formatTokens(contextUsage.contextWindow)} (auto)`
-				: `${contextPercent}%/${formatTokens(contextUsage.contextWindow)} (auto)`;
-			statsParts.push(
-				contextPercentValue > 90
-					? theme.fg("error", contextDisplay)
-					: contextPercentValue > 70
-						? theme.fg("warning", contextDisplay)
-						: contextDisplay,
-			);
-
-			let statsLeft = statsParts.join(" ");
-			let statsLeftWidth = visibleWidth(statsLeft);
-			if (statsLeftWidth > width) {
-				statsLeft = truncateToWidth(statsLeft, width, "...");
-				statsLeftWidth = visibleWidth(statsLeft);
-			}
-
-			const modelName = ctx.model?.id || "no-model";
-			let rightSide = modelName;
-			if (ctx.model?.reasoning) {
-				const thinkingLevel = typeof pi.getThinkingLevel === "function" ? pi.getThinkingLevel() : "off";
-				rightSide = thinkingLevel === "off" ? `${modelName} • thinking off` : `${modelName} • ${thinkingLevel}`;
-			}
-			if (footerData.getAvailableProviderCount() > 1 && ctx.model) {
-				const withProvider = `(${ctx.model.provider}) ${rightSide}`;
-				if (statsLeftWidth + 2 + visibleWidth(withProvider) <= width) {
-					rightSide = withProvider;
-				}
-			}
-
-			const rightSideWidth = visibleWidth(rightSide);
-			const totalNeeded = statsLeftWidth + 2 + rightSideWidth;
-			let statsLine: string;
-			if (totalNeeded <= width) {
-				statsLine = statsLeft + " ".repeat(width - statsLeftWidth - rightSideWidth) + rightSide;
-			} else {
-				const availableForRight = width - statsLeftWidth - 2;
-				if (availableForRight > 0) {
-					const truncatedRight = truncateToWidth(rightSide, availableForRight, "");
-					statsLine = statsLeft + " ".repeat(Math.max(0, width - statsLeftWidth - visibleWidth(truncatedRight))) + truncatedRight;
-				} else {
-					statsLine = statsLeft;
-				}
-			}
-
-			const lines = [
-				truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "...")),
-				theme.fg("dim", statsLine),
-			];
-
-			const extensionStatuses = footerData.getExtensionStatuses();
-			if (extensionStatuses.size > 0) {
-				const statusLine = formatExtensionStatusLine(
-					extensionStatuses,
-					width,
-					theme.fg("dim", "..."),
-					theme,
-					getStatusRegistry(),
+				const statsParts: string[] = [];
+				const contextUsage = normalizeContextUsage(ctx.getContextUsage(), ctx.model?.contextWindow);
+				const contextPercentValue = contextUsage.percent ?? 0;
+				const contextPercent = contextUsage.percent !== null
+					? contextPercentValue.toFixed(1)
+					: "?";
+				const contextDisplay = `${contextPercent === "?" ? "?" : `${contextPercent}%`}/${formatTokens(contextUsage.contextWindow)} ${formatContextBar(contextPercentValue)}`;
+				statsParts.push(
+					contextPercentValue > 90
+						? theme.fg("error", contextDisplay)
+						: contextPercentValue > 70
+							? theme.fg("warning", contextDisplay)
+							: contextDisplay,
 				);
-				if (statusLine) lines.push(statusLine);
-			}
 
-			return lines;
-		},
-	}));
+				const cache = cacheTimer(ctx, Date.now());
+				if (cache) {
+					statsParts.push(
+						cache.remainingMs > 0 && cache.remainingMs <= CACHE_WARNING_MS
+							? theme.fg("warning", cache.label)
+							: cache.label,
+					);
+				}
+
+				const statsLeft = theme.fg("dim", statsParts.join(" "));
+
+				const modelName = ctx.model?.id || "no-model";
+				let modelLabel = modelName;
+				if (ctx.model?.reasoning) {
+					const thinkingLevel = typeof pi.getThinkingLevel === "function" ? pi.getThinkingLevel() : "off";
+					modelLabel = thinkingLevel === "off" ? `${modelName} • thinking off` : `${modelName} • ${thinkingLevel}`;
+				}
+				if (footerData.getAvailableProviderCount() > 1 && ctx.model) {
+					const withProvider = `(${ctx.model.provider}) ${modelLabel}`;
+					if (visibleWidth(pwd) + 2 + visibleWidth(withProvider) <= width) modelLabel = withProvider;
+				}
+
+				const ellipsis = theme.fg("dim", "...");
+				const statuses = groupStatuses(footerData.getExtensionStatuses(), theme, getStatusRegistry());
+				const lines = [
+					alignRow(theme.fg("dim", pwd), theme.fg("dim", modelLabel), width, ellipsis, "right"),
+					alignRow(statsLeft, statuses.stats, width, ellipsis, "left"),
+				];
+				if (statuses.left || statuses.right) {
+					lines.push(alignRow(statuses.left, statuses.right, width, ellipsis, "right"));
+				}
+
+				return lines;
+			},
+		};
+	});
 }
 
 export default function (pi: ExtensionAPI) {

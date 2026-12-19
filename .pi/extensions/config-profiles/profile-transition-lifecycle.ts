@@ -5,7 +5,8 @@ const DEFAULT_PROFILE_NAME = "default";
 export type ProfileTransitionRequest =
 	| { kind: "switch"; name: string }
 	| { kind: "create-and-activate"; name: string; source?: string }
-	| { kind: "delete-active"; name: string };
+	| { kind: "delete-active"; name: string }
+	| { kind: "reapply-active"; name: string };
 
 export type ProfileModelApplication =
 	| { kind: "applied"; selection: ModelSelectionSettings }
@@ -24,7 +25,8 @@ export type ProfileTransitionNotice =
 	| { kind: "profile-model-apply-failed"; cause: unknown }
 	| { kind: "profile-switched"; name: string }
 	| { kind: "profile-added"; name: string }
-	| { kind: "active-profile-deleted"; name: string; replacement: string };
+	| { kind: "active-profile-deleted"; name: string; replacement: string }
+	| { kind: "active-profile-reapplied"; name: string };
 
 export interface ProfileTransitionLifecycleAdapter {
 	switchProfile(name: string): Promise<void>;
@@ -54,6 +56,11 @@ export function deleteActiveProfile(name: string): ProfileTransitionRequest {
 	return { kind: "delete-active", name };
 }
 
+/** Re-apply the session's own Profile after its document was edited in place. */
+export function reapplyActiveProfile(name: string): ProfileTransitionRequest {
+	return { kind: "reapply-active", name };
+}
+
 export function createProfileTransitionLifecycle(
 	adapter: ProfileTransitionLifecycleAdapter,
 ): ProfileTransitionLifecycle {
@@ -66,6 +73,11 @@ export function createProfileTransitionLifecycle(
 		if (request.kind === "create-and-activate") {
 			await adapter.createProfile(request.name, request.source);
 			adapter.publishSessionProfile(request.name);
+			return request.name;
+		}
+		if (request.kind === "reapply-active") {
+			// The session already owns this Profile; only validate the edited document.
+			adapter.readProfile(request.name);
 			return request.name;
 		}
 
@@ -102,6 +114,8 @@ export function createProfileTransitionLifecycle(
 			adapter.reportNotice({ kind: "profile-switched", name: request.name });
 		} else if (request.kind === "create-and-activate") {
 			adapter.reportNotice({ kind: "profile-added", name: request.name });
+		} else if (request.kind === "reapply-active") {
+			adapter.reportNotice({ kind: "active-profile-reapplied", name: request.name });
 		} else {
 			adapter.reportNotice({
 				kind: "active-profile-deleted",

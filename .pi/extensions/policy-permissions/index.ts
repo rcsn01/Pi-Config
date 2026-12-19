@@ -27,10 +27,10 @@ import { formatTokenCount, modelKey, pickModelConfiguration } from "../_shared/m
 import { resolveModelContext } from "../_shared/model-selection.ts";
 import { resolveModelReference } from "../_shared/model-reference.ts";
 import { PROJECT_SETTINGS_PATH } from "../_shared/settings-document.ts";
-import { renderTranscriptCard } from "../_shared/transcript-card.ts";
 import { loadExecPolicy } from "../_shared/command-policy.ts";
 import { isProjectTrustedContext } from "../_shared/pi-config.ts";
 import { runGuardianReview } from "./approvals.ts";
+import { VerdictCard, type VerdictEntryData } from "./verdict-card.ts";
 import { registerPermissionCommands, type CommandService } from "./commands.ts";
 import {
 	disposeAutoReviewer,
@@ -42,6 +42,7 @@ import {
 	saveGuardianSettings,
 	type GuardianSettings,
 } from "./guardian-settings.ts";
+import { declareGuardianProfileSlot } from "./guardian-profile-slot.ts";
 import { loadModeFromFile, saveModeToFile } from "./mode-store.ts";
 import { modeRequestMarker, modeStatusLabel } from "./mode-registry.ts";
 import {
@@ -58,7 +59,7 @@ export { parseGuardianDefinition, resolveGuardianPath };
 export type { GuardianDefinition } from "./guardian-runner.ts";
 
 const APPROVAL_MODE_STATUS_ID = "approval-mode";
-declareStatus({ id: APPROVAL_MODE_STATUS_ID, style: "muted", order: 20 });
+declareStatus({ id: APPROVAL_MODE_STATUS_ID, style: "muted", order: 20, placement: "stats" });
 
 const PERMISSION_MARKER_CUSTOM_TYPE = "permission-mode-marker";
 
@@ -102,6 +103,7 @@ function installSafetyPermissions(
 	pi: ExtensionAPI,
 	dependencies: SafetyPermissionsDependencies,
 ): void {
+	declareGuardianProfileSlot();
 	const settingsFilePath = dependencies.settingsPath ?? PROJECT_SETTINGS_PATH;
 	let guardianSettingsPath = settingsFilePath;
 	let guardianSettings: GuardianSettings | undefined;
@@ -197,21 +199,9 @@ function installSafetyPermissions(
 
 	// ── Custom rendering for auto-review verdict entries ──────────────
 
-	pi.registerEntryRenderer("auto-review-verdict", (entry, _options, theme) => {
-		const data = entry.data as { allowed?: boolean; title?: string; reason?: string; triggers?: string[] } | undefined;
-		const allowed = data?.allowed === true;
-		const title = data?.title ?? "Command Review";
-		const triggers = data?.triggers?.length ? `Triggers: ${data.triggers.join(", ")}` : undefined;
-		const reason = data?.reason ?? "No review reason provided.";
-		const classified = /^risk: (low|medium|high|critical) \| auth: (low|medium|high) \| /i.test(reason);
-		return renderTranscriptCard(theme, {
-			title,
-			state: allowed ? "success" : "error",
-			body: classified ? reason : `${reason}\n\nGuardian classification unavailable. Risk and authorization were not assessed.`,
-			metadata: triggers ? [triggers] : undefined,
-			expanded: true,
-		});
-	});
+	const openVerdictEntries = new Set<string>();
+	pi.registerEntryRenderer("auto-review-verdict", (entry, { expanded }, theme) =>
+		new VerdictCard(entry.id, entry.data as VerdictEntryData | undefined, expanded, theme, openVerdictEntries));
 
 	// ── tool_call handler ──────────────────────────────────────────────
 

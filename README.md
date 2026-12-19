@@ -80,7 +80,7 @@ The dashboard organizes known payloads as OpenAI Completions, OpenAI Responses, 
 
 Usage totals come from Pi's finalized normalized provider usage. For known prefix-cache payload families, section-level cache placement is an estimate based on the aggregate cache count and payload order. Hidden wrappers, tokenizer differences, and cache-boundary rounding prevent exact attribution to individual sections. Unknown API payloads still show usage totals but do not get section-level cache placement.
 
-Capture remains observation-only and keeps complete records in memory under fixed per-record and total limits. Reaching either limit pauses capture rather than truncating a record. The dashboard listens only on localhost and requires the capability token in the generated URL.
+Capture remains observation-only and never truncates a record. It keeps each distinct piece of a payload (a tool, the system prompt, a message) once in memory, so a long session costs about as much as its longest request rather than the sum of all of them. Records are capped at 500 requests and 256 MB in total; past either limit the oldest requests are dropped and capture continues. A single request over 64 MB is skipped with a notice. The page polls only for changed rows and stops polling while its tab is hidden. The dashboard listens only on localhost and requires the capability token in the generated URL.
 
 ## Reasoning-effort prompt-cache diagnostic
 
@@ -110,14 +110,49 @@ The opt-in `tools-advisor` extension lets the executor consult one stronger, rea
 
 Enabling advisor adds the `advisor` tool without rewriting the executor's system prompt. Each consultation makes a separate model request with an empty tool list. It receives a bounded copy of the effective conversation, including recent tool calls and results. When the selected model has a smaller context window, the oldest copied context is omitted first. Advice is experimental and remains disabled until configured in the `advisor` namespace of the active settings profile.
 
+## Collapsed tool rows
+
+The `ui-tool-groups` extension shows each run of consecutive tool calls as one line, for example `Read 2 files, ran 1 shell command`. Click the line to show the tools the way pi normally draws them, and click it again to collapse them. `Ctrl+O` still expands all tool output. While a tool runs, the line uses the present tense (`Running 1 shell command…`), and failed tools are counted at the end (`· 1 failed`).
+
+A run ends wherever pi draws something else between tool rows: assistant text or thinking, a user message, a summary, a displayed custom message, or a Command Review card. With thinking visible, most steps of a thinking model therefore get their own line. `ask_user`, `todo`, `subagent`, `subagent_status` and `subagent_wait` keep their normal rows. Clicking needs fullscreen mode (`tuiMode: "fullscreen"`); in regular mode only `Ctrl+O` works. HTML export from `/export` shows every tool in full.
+
+## Thinking previews
+
+With thinking hidden (`Ctrl+T`), pi normally shows every collapsed thinking block as `Thinking...`. The `ui-thinking-preview` extension shows the first sentence of each block there instead, or its bold title when it starts with one. Click the row, or press `Ctrl+T`, to see the full text. For Claude and OpenAI models the full text is the provider's thinking summary, because the raw reasoning never reaches pi; for local models it is the raw thinking. The preview is cut from that text, so it costs nothing extra.
+
+Pi lets extensions set only one label for all collapsed blocks, so the extension wraps pi's assistant message component to set each row's text. If a pi update changes that component, the rows go back to `Thinking...`. Clicking needs fullscreen mode.
+
+## Compaction before the prompt cache expires
+
+When a session sits idle, `session-compaction` checks just before the prompt cache expires whether compacting now would make your next message cheaper. Compacting while the cache is warm costs a cached read of the context plus the summary. Without it, the next message rewrites the whole context to the cache at the full cache-write price. It compacts when `0.5 × saving − cost` is at least $0.05, where 0.5 is the assumed chance that you come back to the session. In practice that means contexts of a few hundred thousand tokens, not small ones.
+
+Pi's own idle cache warming runs first, so this happens only when the cache would really expire: after pi stops refreshing it or after its 30-minute idle limit. It waits while the agent runs, messages are queued, or a dialog is open. A notice shows the expected saving and the actual cost. If a compaction turns out not to have read the cache, the feature turns itself off for the rest of the session.
+
+To turn it off, set `"sessionCompaction": { "expiryCompaction": false }` in `.pi/settings.json`.
+
+## One-hour prompt cache for the main agent
+
+Anthropic keeps a prompt cache for 5 minutes unless a request asks for 1 hour. Pi's only switch for this, `PI_CACHE_RETENTION=long`, changes every request in the process. The `session-long-cache` extension asks for 1 hour on the main agent's Anthropic requests only. Subagents, the Guardian and the advisor keep 5 minutes.
+
+With it on:
+
+- The footer counts down from 60 minutes, and pre-expiry compaction runs shortly before the hour is up.
+- Pi's idle cache warming stops for those models, since its refreshes are timed for the 5-minute cache.
+- Cache writes on the main agent cost 2× the input price instead of 1.25×. Reads cost the same. A break of more than 5 minutes no longer means writing the whole conversation to the cache again.
+- The first request after turning it on writes the whole conversation to the 1-hour cache once.
+
+It also applies to `pi -p` runs that load your extensions. OpenAI and other providers are left alone. Turn it off with `/features`.
+
 ## Settings profiles
 
 Complete project settings profiles live at `.pi/profiles/<name>.json`. A profile is a full settings document: switching profiles replaces `.pi/settings.json` rather than merging keys from multiple files.
 
 Use:
 
-- `/profile` to choose a profile interactively.
+- `/profile` to choose a profile interactively. Press `e` on a profile to edit its models.
 - `/profile <name>` to switch directly.
+
+The `e` page lists every model the profile stores: Main, Plan, Subagents, Advisor, and Guardian. Choosing a row opens the same picker as `/model`, `/subagents`, `/advisor`, or `/guardian`, and saves the result to that profile's file. Editing the Advisor model does not turn it on or off; use `/advisor on|off` for that. Edits to the profile the session is using take effect when you close the page: Pi reloads once, applies the new Main or Plan model, and keeps the conversation. Editing another profile only changes its file. A row appears only when the extension that owns it is enabled.
 
 To create a profile, copy an existing file in `.pi/profiles`, rename the copy, and edit its settings. Edit the active profile through `.pi/settings.json`; changes made there—including changes from `/model`, `/subagents`, and `/settings`—are automatically written back to the active profile. Inactive profile files may be edited directly.
 
@@ -137,7 +172,9 @@ for limits, cancellation, and Plan Mode restrictions.
 
 Use `bash` when the next step needs a command's result. Use `monitor_start`
 only when useful independent work can overlap, or the user requests ongoing
-observation. Command monitors report once on exit or expiry, not on intermediate
+observation. The monitor tools are deferred, so they cost no schema tokens per
+request: codemode scripts call `tools.monitor_start(...)` and look them up with
+`api("monitor")`. Command monitors report once on exit or expiry, not on intermediate
 alerts. Log watches require `done`, a `pid`, or explicit `continuous: true`.
 They stop on the first failure or success match by default. Continuous mode
 keeps watching after alerts and is only for user-requested ongoing monitoring;

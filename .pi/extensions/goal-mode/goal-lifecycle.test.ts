@@ -104,24 +104,20 @@ describe("Goal lifecycle", () => {
 		]);
 	});
 
-	it("returns the Goal prompt addendum and leaves an unchanged prompt undefined", async () => {
+	it("returns the Goal prompt section, and undefined without a goal", async () => {
 		const { host } = createHost();
 		const lifecycle = createGoalLifecycle({ now: () => 10 });
 		await lifecycle.dispatch({ type: "sessionStarted", branch: [activeGoalEntry()], host });
 
-		const changed = await lifecycle.dispatch({
-			type: "agentPromptConstruction",
-			systemPrompt: "BASE",
-			host,
-		});
-		expect(changed?.systemPrompt).toContain("BASE\n\n## Active Goal");
+		const section = await lifecycle.dispatch({ type: "agentPromptConstruction", host });
+		expect(section?.startsWith("## Active Goal")).toBe(true);
 
 		await lifecycle.dispatch({
 			type: "sessionStarted",
 			branch: [],
 			host,
 		});
-		expect(await lifecycle.dispatch({ type: "agentPromptConstruction", systemPrompt: "BASE", host })).toBeUndefined();
+		expect(await lifecycle.dispatch({ type: "agentPromptConstruction", host })).toBeUndefined();
 	});
 
 	it("accepts the semantic turn observation shape", async () => {
@@ -270,6 +266,7 @@ describe("Goal lifecycle", () => {
 
 	it("rejects malformed compaction optional fields at the raw boundary", () => {
 		expect(isCompactionStateEvent({ inProgress: true, source: "turn_end", resumesRun: true })).toBe(true);
+		expect(isCompactionStateEvent({ inProgress: true, source: "cache_expiry", resumesRun: false })).toBe(true);
 		expect(isCompactionStateEvent({ inProgress: true, source: "turn_end", resumesRun: true, succeeded: undefined })).toBe(false);
 		expect(isCompactionStateEvent({ inProgress: false, source: "turn_end", resumesRun: false, error: 3 })).toBe(false);
 	});

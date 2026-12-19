@@ -23,13 +23,35 @@ function toolDefinition() {
 }
 
 describe("todo tool rendering", () => {
-	it("describes planning-only todo use", () => {
+	it("describes multi-step and planning-only todo use", () => {
 		const description = toolDefinition().description as string;
+		expect(description).toContain("any task with more than one step");
 		expect(description).toContain("In Plan Mode, track only exploration, clarification, and plan preparation");
 		expect(description).toContain("clear the list before the final plan");
 		expect(description).toContain("in the same turn the evidence lands");
 		expect(description).toContain("reconcile the list so every item is resolved");
 		expect(description).not.toContain("complete items only after implementation");
+	});
+
+	it("puts unfinished todos in a prompt section instead of forcing the prompt", async () => {
+		let tool: any;
+		const handlers = new Map<string, any>();
+		todoExtension({
+			on: (event: string, handler: any) => handlers.set(event, handler),
+			registerTool: (definition: any) => { tool = definition; },
+			registerCommand: vi.fn(),
+		} as any);
+		const beforeAgentStart = handlers.get("before_agent_start");
+		const systemPromptOptions = { sections: { codemode: "Namespaces: monitor" } as Record<string, string> };
+
+		await tool.execute("call", { todos: [{ id: "1", text: "One", status: "in_progress" }] }, undefined, undefined, {} as any);
+		expect(await beforeAgentStart({ systemPrompt: "base", systemPromptOptions }, {})).toBeUndefined();
+		expect(systemPromptOptions.sections.todos).toContain("#1 One");
+		expect(systemPromptOptions.sections.codemode).toBe("Namespaces: monitor");
+
+		await tool.execute("call", { todos: [{ id: "1", text: "One", status: "completed" }] }, undefined, undefined, {} as any);
+		await beforeAgentStart({ systemPrompt: "base", systemPromptOptions }, {});
+		expect(systemPromptOptions.sections).not.toHaveProperty("todos");
 	});
 
 	it("marks invalid updates as errors", async () => {

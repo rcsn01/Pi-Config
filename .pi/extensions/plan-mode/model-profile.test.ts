@@ -336,7 +336,7 @@ describe("Plan Mode model and thinking profiles", () => {
 		expect(harness.notify).toHaveBeenCalledWith(expect.stringContaining("Could not exit Plan Mode"), "error");
 		expect(harness.appendedEntries.at(-1)?.data).toMatchObject({ mode: "plan" });
 		const [result] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(result.systemPrompt).toBe("BASE");
+		expect(result).toBeUndefined();
 		expect(harness.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({
 			customType: PLAN_MODE_CONTEXT_CUSTOM_TYPE,
 			content: "This is an internal marker, user has changed to default mode",

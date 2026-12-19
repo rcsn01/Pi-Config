@@ -5,14 +5,13 @@
  * intercepts the input to show a fuzzy file picker. Selecting a file inserts
  * its path into the prompt.
  *
- * Also provides the `list_files` tool so the LLM can explore the workspace.
+ * No model-facing tool: the agent finds files with bash (`rg --files`, `fd`).
  *
  * Command:
  *   /files <query>    - Search workspace files and insert path
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 import { discoverFiles } from "../_shared/file-discovery.ts";
 
 async function findFiles(
@@ -66,49 +65,6 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		return { action: "continue" };
-	});
-
-	// ── Tool: list_files ──────────────────────────────────────────────────
-
-	pi.registerTool({
-		name: "list_files",
-		label: "List Files",
-		description: "Fuzzy-search workspace filenames.",
-		promptSnippet: "Find files",
-		parameters: Type.Object({
-			query: Type.String({ description: "Search query for file name (fuzzy match)" }),
-			max_results: Type.Optional(
-				Type.Number({ description: "Maximum results (default 20)" }),
-			),
-			include_hidden: Type.Optional(Type.Boolean({ description: "Include hidden dotfiles/directories" })),
-		}),
-
-		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-			const files = await findFiles(
-				ctx.cwd,
-				params.query,
-				params.max_results || 20,
-				{ includeHidden: params.include_hidden, signal },
-			);
-
-			if (files.length === 0) {
-				return {
-					content: [{ type: "text", text: `No files found matching "${params.query}".` }],
-					details: { query: params.query, count: 0 },
-				};
-			}
-
-			const lines = [
-				`Found ${files.length} file(s) matching "${params.query}":`,
-				"",
-				...files.map((f) => `  ${f}`),
-			];
-
-			return {
-				content: [{ type: "text", text: lines.join("\n") }],
-				details: { query: params.query, count: files.length, files },
-			};
-		},
 	});
 
 	// ── Command: /files ───────────────────────────────────────────────────

@@ -105,14 +105,14 @@ describe("ask_user", () => {
 			name: "ask_user",
 			label: "Ask User",
 			executionMode: "sequential",
-			description: expect.stringContaining("exactly three"),
+			description: expect.stringContaining("multiple-choice"),
 			promptSnippet: "Ask concise multiple-choice clarification questions",
 		});
-		expect(tool.description).toContain("never generate");
+		expect(tool.description).not.toContain("None of the above");
 		expect(tool).not.toHaveProperty("promptGuidelines");
 		const optionsSchema = (tool.parameters as any).properties.questions.items.properties.options;
 		expect(optionsSchema).toMatchObject({ minItems: 3, maxItems: 3 });
-		expect(optionsSchema.description).toContain("do not include");
+		expect(optionsSchema.description).toContain("do not include it");
 		expect(Value.Check(AskUserParams, { questions: [question] })).toBe(true);
 		expect(Value.Check(AskUserParams, {
 			questions: [{ ...question, options: question.options.slice(0, 2) }],

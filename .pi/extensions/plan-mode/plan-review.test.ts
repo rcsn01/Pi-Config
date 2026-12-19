@@ -24,7 +24,7 @@ describe("simple plan review UI", () => {
 		await harness.emit("session_start", { type: "session_start", reason: "resume" });
 
 		const [result] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(result.systemPrompt).toBe("BASE");
+		expect(result).toBeUndefined();
 		expect(harness.sendMessage).not.toHaveBeenCalled();
 	});
 
@@ -46,7 +46,7 @@ describe("simple plan review UI", () => {
 		await harness.emit("session_start", { type: "session_start", reason: "resume" });
 
 		const [result] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(result.systemPrompt).toBe("BASE");
+		expect(result).toBeUndefined();
 		expect(harness.sendMessage).not.toHaveBeenCalled();
 		expect(harness.getActiveToolNames()).toContain("plan_bash");
 	});
@@ -193,14 +193,14 @@ describe("simple plan review UI", () => {
 		await initializeAndExtract(harness, plan);
 
 		const [activePrompt] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(activePrompt.systemPrompt).toBe("BASE");
+		expect(activePrompt).toBeUndefined();
 
 		await harness.emit("agent_settled");
 
 		expect(harness.sendUserMessage).toHaveBeenCalledWith(`Implement this proposed plan:\n\n${plan}`, undefined);
 		expect(harness.setEditorText).not.toHaveBeenCalled();
 		const [implementationPrompt] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(implementationPrompt.systemPrompt).toBe("BASE");
+		expect(implementationPrompt).toBeUndefined();
 		expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
 			customType: PLAN_MODE_CONTEXT_CUSTOM_TYPE,
 			content: "This is an internal marker, user has changed to default mode",
@@ -374,7 +374,7 @@ describe("simple plan review UI", () => {
 			"info",
 		);
 		const [prompt] = await harness.emit("before_agent_start", { systemPrompt: "BASE" });
-		expect(prompt.systemPrompt).toBe("BASE");
+		expect(prompt).toBeUndefined();
 		expect(harness.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
 			customType: PLAN_MODE_CONTEXT_CUSTOM_TYPE,
 			content: expect.stringMatching(/^This is an internal marker, user has changed to plan mode/),

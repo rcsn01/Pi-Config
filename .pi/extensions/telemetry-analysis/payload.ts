@@ -76,12 +76,6 @@ function itemKind(value: unknown): SectionKind {
 	return "conversation";
 }
 
-const OPTION_KEYS = new Set([
-	"model", "reasoning", "reasoning_effort", "text", "verbosity", "temperature", "top_p",
-	"top_k", "max_output_tokens", "max_tokens", "max_completion_tokens", "stop", "stop_sequences",
-	"store", "stream", "parallel_tool_calls", "tool_choice", "prompt_cache_key",
-	"prompt_cache_retention", "service_tier", "metadata", "include",
-]);
 
 const RESPONSE_APIS = new Set(["openai-responses", "openai-codex-responses", "azure-openai-responses"]);
 
@@ -105,9 +99,10 @@ function addMessages(sections: PayloadSection[], root: Record<string, unknown>):
 	});
 }
 
-function addOptions(sections: PayloadSection[], root: Record<string, unknown>): void {
+/** Every top-level key the API's content sections did not take becomes a request parameter. */
+function addOptions(sections: PayloadSection[], root: Record<string, unknown>, contentKeys: readonly string[]): void {
 	for (const [key, value] of Object.entries(root)) {
-		if (OPTION_KEYS.has(key)) add(sections, "option", key.replaceAll("_", " "), `/${pointerPart(key)}`, value);
+		if (!contentKeys.includes(key) && value !== undefined) add(sections, "option", key, `/${pointerPart(key)}`, value);
 	}
 }
 
@@ -116,7 +111,7 @@ function completionsSections(root: Record<string, unknown>): PayloadSection[] {
 	addTools(sections, root);
 	addMessages(sections, root);
 	if (root.prompt !== undefined) add(sections, "conversation", "prompt", "/prompt", root.prompt);
-	addOptions(sections, root);
+	addOptions(sections, root, ["tools", "messages", "prompt"]);
 	return sections;
 }
 
@@ -129,7 +124,7 @@ function responsesSections(root: Record<string, unknown>): PayloadSection[] {
 	} else if (root.input !== undefined) {
 		add(sections, "conversation", "input", "/input", root.input);
 	}
-	addOptions(sections, root);
+	addOptions(sections, root, ["instructions", "tools", "input"]);
 	return sections;
 }
 
@@ -138,7 +133,7 @@ function anthropicSections(root: Record<string, unknown>): PayloadSection[] {
 	addTools(sections, root);
 	if (root.system !== undefined) add(sections, "instruction", "system instructions", "/system", root.system);
 	addMessages(sections, root);
-	addOptions(sections, root);
+	addOptions(sections, root, ["tools", "system", "messages"]);
 	return sections;
 }
 
@@ -150,6 +145,15 @@ function compactionSections(root: Record<string, unknown>): PayloadSection[] {
 	if (root.turnPrefixMessages !== undefined) add(sections, "conversation", "retained turn prefix", "/turnPrefixMessages", root.turnPrefixMessages);
 	if (root.options !== undefined) add(sections, "option", "compaction options", "/options", root.options);
 	return sections;
+}
+
+/** Human label for a provider API; "Generic payload" for APIs without a section parser. */
+export function apiLabelFor(api: string): string {
+	if (api === "pi-compaction") return "Pi Compaction Preparation";
+	if (api === "openai-completions") return "OpenAI Completions";
+	if (RESPONSE_APIS.has(api)) return "OpenAI Responses";
+	if (api === "anthropic-messages") return "Anthropic Messages";
+	return "Generic payload";
 }
 
 /** Build API-specific pointer labels. The raw payload remains the sole copy of captured content. */
@@ -238,13 +242,4 @@ export function normalizeUsage(value: unknown): UsageView | undefined {
 			output: costNumber("output"), total: costNumber("total"),
 		},
 	};
-}
-
-export function serializeJson(value: unknown): { json?: string; diagnostic?: string } {
-	try {
-		const json = JSON.stringify(value, null, 2);
-		return json === undefined ? { diagnostic: "Value has no JSON representation." } : { json };
-	} catch (error) {
-		return { diagnostic: `JSON serialization failed: ${error instanceof Error ? error.message : String(error)}` };
-	}
 }

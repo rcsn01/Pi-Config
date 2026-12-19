@@ -4,6 +4,102 @@ import { describe, expect, it } from "vitest";
 import { DASHBOARD_CLIENT_HELPERS } from "../_shared/dashboard-client.ts";
 import { ANALYSIS_PAGE } from "./page.ts";
 import { ANALYSIS_PAGE_CLIENT } from "./page-client.ts";
+import { analyzePayload } from "./payload.ts";
+
+const usage = (input: number, cacheRead: number, cacheWrite: number, output: number, cost: number) => ({
+	input, cacheRead, cacheWrite, output, totalTokens: input + cacheRead + cacheWrite + output, cost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: cost },
+});
+
+const main = { channel: "main", invocationId: "main", displayLabel: "Main agent" };
+const worker = { channel: "subagent", invocationId: "worker-1", displayLabel: "worker" };
+
+function summaryRecord(sequence: number, overrides: Record<string, unknown> = {}) {
+	return {
+		sequence, version: sequence, source: main, run: 1, turn: sequence, requestedAt: 1_000 * sequence, completedAt: 1_000 * sequence + 2_500,
+		provider: "anthropic", api: "anthropic-messages", apiLabel: "Anthropic Messages", model: "claude-opus-5-5",
+		state: "complete", correlation: "exact", fidelity: "exact-provider", bytes: 2048, stopReason: "toolUse",
+		usage: usage(2, 90, 8, 40, 0.01), requestActivities: [], responseActivities: [],
+		...overrides,
+	};
+}
+
+const PAYLOAD = {
+	model: "claude-opus-5-5",
+	max_tokens: 1000,
+	system: [{ type: "text", text: "You are a coding agent." }, { type: "text", text: "Rules.", cache_control: { type: "ephemeral" } }],
+	tools: [
+		{ name: "read", description: "Read a file", input_schema: { type: "object" } },
+		{ name: "bash", description: "Run a command", input_schema: { type: "object" } },
+	],
+	messages: [
+		{ role: "user", content: [{ type: "text", text: "<system-reminder>Skills are available.</system-reminder>\nfix the bug" }] },
+		{ role: "assistant", content: [{ type: "tool_use", id: "t1", name: "read", input: { path: "a.ts" } }] },
+		{ role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "file body" }] },
+	],
+};
+
+function detailFor(record: ReturnType<typeof summaryRecord>) {
+	return {
+		...record,
+		requestJson: JSON.stringify(PAYLOAD),
+		...(record.state === "complete"
+			? { assistantJson: JSON.stringify({ role: "assistant", content: [{ type: "text", text: "Fixed it." }], stopReason: "stop" }) }
+			: {}),
+		conversationPointer: "/messages",
+		sharedPrefix: 2,
+		cachePlacement: "estimated",
+		sections: [
+			{ kind: "tool", label: "tool: read", pointer: "/tools/0", estimatedTokens: 5, allocatedTokens: 5, cachedTokens: 5 },
+			{ kind: "tool", label: "tool: bash", pointer: "/tools/1", estimatedTokens: 5, allocatedTokens: 5, cachedTokens: 5 },
+			{ kind: "instruction", label: "system instructions", pointer: "/system", estimatedTokens: 10, allocatedTokens: 10, cachedTokens: 10 },
+			{ kind: "conversation", label: "user 1", pointer: "/messages/0", estimatedTokens: 10 },
+			{ kind: "conversation", label: "assistant 2", pointer: "/messages/1", estimatedTokens: 10 },
+			{ kind: "conversation", label: "user 3", pointer: "/messages/2", estimatedTokens: 10 },
+			{ kind: "option", label: "model", pointer: "/model", estimatedTokens: 1 },
+			{ kind: "option", label: "max tokens", pointer: "/max_tokens", estimatedTokens: 1 },
+		],
+	};
+}
+
+interface Harness {
+	window: any;
+	document: Document;
+	paths: string[];
+	tick: () => Promise<void>;
+	respond: (next: (path: string) => unknown) => void;
+}
+
+async function load(respond: (path: string) => unknown): Promise<Harness> {
+	const { window, document } = parseHTML(ANALYSIS_PAGE);
+	// linkedom does not reflect these from the markup; a browser starts with them.
+	(document.getElementById("follow") as HTMLInputElement).checked = true;
+	Object.defineProperty(document.getElementById("filter"), "value", { value: "all", writable: true });
+	let interval = () => {};
+	let handler = respond;
+	const paths: string[] = [];
+	Object.assign(window, {
+		location: { hash: "#token=test", pathname: "/" },
+		history: { replaceState: () => {} },
+		setInterval: (callback: () => void) => { interval = callback; return 1; },
+		fetch: async (path: string) => {
+			paths.push(path);
+			const body = handler(path);
+			return { ok: true, status: body === null ? 204 : 200, json: async () => body };
+		},
+	});
+	const script = ANALYSIS_PAGE.match(/<script>([\s\S]*)<\/script>/)?.[1];
+	vm.runInContext(script!, vm.createContext(window));
+	const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+	await settle();
+	await settle();
+	return {
+		window, document, paths,
+		tick: async () => { interval(); await settle(); await settle(); },
+		respond: (next) => { handler = next; },
+	};
+}
+
+const texts = (document: Document, selector: string) => Array.from(document.querySelectorAll(selector), (node) => node.textContent);
 
 describe("analysis page", () => {
 	it("is dependency-free and inserts captured values with textContent", () => {
@@ -12,244 +108,180 @@ describe("analysis page", () => {
 		expect(ANALYSIS_PAGE).not.toMatch(/https?:\/\//i);
 		expect(ANALYSIS_PAGE).toContain("textContent");
 		expect(ANALYSIS_PAGE).not.toContain("innerHTML");
-		expect(ANALYSIS_PAGE).toContain(DASHBOARD_CLIENT_HELPERS);
+		expect(ANALYSIS_PAGE.indexOf(DASHBOARD_CLIENT_HELPERS)).toBeGreaterThan(-1);
 		expect(ANALYSIS_PAGE.indexOf(DASHBOARD_CLIENT_HELPERS)).toBeLessThan(ANALYSIS_PAGE.indexOf(ANALYSIS_PAGE_CLIENT));
-		expect(ANALYSIS_PAGE_CLIENT).not.toContain(["Arrow", "Right"].join(""));
-		expect(ANALYSIS_PAGE_CLIENT).not.toContain(["Arrow", "Left"].join(""));
-		expect(ANALYSIS_PAGE_CLIENT).not.toContain("event.key === 'Home'");
-		expect(ANALYSIS_PAGE).not.toContain("OpenAI request analysis");
-		expect(ANALYSIS_PAGE).not.toContain("Pi provider request analysis");
-		expect(ANALYSIS_PAGE).not.toContain("Captured prompts and tool data may contain secrets.");
-		expect(ANALYSIS_PAGE).not.toContain("Section-level cache placement is estimated");
-		expect(ANALYSIS_PAGE).not.toContain("request parts");
-		expect(ANALYSIS_PAGE).not.toContain("Tool rows include each transmitted tool description and parameter schema");
-		expect(ANALYSIS_PAGE).toContain("Expand all");
-		expect(ANALYSIS_PAGE).toContain("Collapse all");
-		expect(ANALYSIS_PAGE).toContain("details.analysis-section[open]");
-		for (const tokenClass of ["token-input", "token-cache-input", "token-cache-write", "token-output", "token-reasoning"]) {
-			expect(ANALYSIS_PAGE).toContain(tokenClass);
-		}
 		const script = ANALYSIS_PAGE.match(/<script>([\s\S]*)<\/script>/)?.[1];
 		expect(() => new Function(script!)).not.toThrow();
 	});
 
-	it("filters source tabs and subagent requests, reports counts, and restores selections", async () => {
-		const { window, document } = parseHTML(ANALYSIS_PAGE);
+	it("shows session totals, a request table, and follows the latest request into the detail", async () => {
 		const records = [
-			{ sequence: 1, source: { channel: "main", invocationId: "main", displayLabel: "Main agent" }, provider: "openai", model: "main", api: "openai-responses", apiLabel: "OpenAI Responses", run: 1, turn: 0, requestedAt: 1, state: "complete", correlation: "exact", bytes: 10, fidelity: "exact-provider" },
-			{ sequence: 2, source: { channel: "main", invocationId: "main", displayLabel: "Main agent" }, provider: "openai", model: "main", api: "openai-responses", apiLabel: "OpenAI Responses", run: 1, turn: 1, requestedAt: 2, state: "complete", correlation: "exact", bytes: 10, fidelity: "exact-provider", requestActivities: [
-				{ kind: "user-input", count: 1 },
-				{ kind: "tool-result", count: 1, labels: ["read"] },
-			], responseActivities: [
-				{ kind: "thinking", count: 1 },
-				{ kind: "tool-call-request", count: 1, labels: ["bash"] },
-				{ kind: "output", count: 1 },
-			], usage: { input: 10, cacheRead: 20, cacheWrite: 5, output: 15, reasoning: 5, totalTokens: 50, cost: { total: 0 } } },
-			{ sequence: 3, source: { channel: "subagent", invocationId: "worker-1", displayLabel: "worker" }, provider: "openai", model: "worker", api: "openai-responses", apiLabel: "OpenAI Responses", run: 1, turn: 0, requestedAt: 3, state: "complete", correlation: "exact", bytes: 10, fidelity: "exact-provider" },
-			{ sequence: 4, source: { channel: "subagent", invocationId: "explorer-1", displayLabel: "explorer" }, provider: "openai", model: "explorer", api: "openai-responses", apiLabel: "OpenAI Responses", run: 1, turn: 0, requestedAt: 4, state: "complete", correlation: "exact", bytes: 10, fidelity: "exact-provider" },
-			{ sequence: 5, source: { channel: "advisor", invocationId: "advisor-1", displayLabel: "Advisor" }, provider: "anthropic", model: "strong", api: "anthropic-messages", apiLabel: "Anthropic Messages", run: 1, turn: 0, requestedAt: 5, state: "complete", correlation: "exact", bytes: 10, fidelity: "pi-preparation" },
-			{ sequence: 6, source: { channel: "compaction", invocationId: "compact-1", displayLabel: "Compaction" }, provider: "pi", model: "openai/main", api: "pi-compaction", apiLabel: "Pi Compaction Preparation", run: 1, turn: 0, requestedAt: 6, state: "complete", correlation: "exact", bytes: 10, fidelity: "pi-preparation" },
+			summaryRecord(1, { usage: usage(10, 0, 90, 5, 0.1), stopReason: "stop" }),
+			summaryRecord(2),
+			summaryRecord(3, { source: worker, model: "gpt-5", provider: "openai", state: "pending", usage: undefined, completedAt: undefined, stopReason: undefined }),
 		];
-		Object.assign(window, {
-			location: { hash: "#token=test", pathname: "/" }, history: { replaceState: () => {} }, setInterval: () => 1,
-			fetch: async (url: string) => ({ ok: true, status: 200, json: async () => {
-				if (url === "/api/summary") return { activatedAt: 1, paused: false, records };
-				const sequence = Number(url.split("/").at(-1));
-				return { ...records.find((record) => record.sequence === sequence), requestJson: "{}", assistantJson: "{}", sections: [] };
-			} }),
-		});
-		const script = ANALYSIS_PAGE.match(/<script>([\s\S]*)<\/script>/)?.[1];
-		vm.runInContext(script!, vm.createContext(window));
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-		expect(document.querySelector("main")?.firstElementChild?.id).toBe("sourceTabs");
-		expect(document.getElementById("activation")?.classList.contains("hidden")).toBe(true);
-		expect(document.getElementById("activation")?.textContent).toBe("");
-		expect(tabs.map((tab) => tab.textContent)).toEqual(["Main (2)", "Subagents (2)", "Advisor (1)", "Guardian (0)", "Compaction (1)"]);
-		expect(tabs.map((tab) => [tab.id, tab.getAttribute("aria-controls"), tab.getAttribute("tabindex")])).toEqual([
-			["tab-main", "sourcePanel", "0"], ["tab-subagent", "sourcePanel", "-1"],
-			["tab-advisor", "sourcePanel", "-1"], ["tab-guardian", "sourcePanel", "-1"],
-			["tab-compaction", "sourcePanel", "-1"],
-		]);
-		expect(document.getElementById("sourcePanel")?.getAttribute("aria-labelledby")).toBe("tab-main");
-		const requestBars = Array.from(document.querySelectorAll<HTMLElement>(".request-usage-bar"));
-		expect(requestBars).toHaveLength(4);
-		expect(Array.from(requestBars[0]!.children, (segment) => [segment.className, segment.getAttribute("style")])).toEqual([
-			["token-output", "width:66.66666666666667%"], ["token-reasoning", "width:33.333333333333336%"],
-		]);
-		expect(requestBars[0]!.getAttribute("aria-label")).toContain("Output: 10 tokens (66.7%)");
-		expect(Array.from(requestBars[1]!.children, (segment) => [segment.className, segment.getAttribute("style")])).toEqual([
-			["token-input", "width:28.571428571428573%"], ["token-cache-input", "width:57.142857142857146%"], ["token-cache-write", "width:14.285714285714286%"],
-		]);
-		expect(requestBars[1]!.getAttribute("aria-label")).toContain("Cache input: 20 tokens (57.1%)");
-		expect(requestBars[2]!.classList.contains("usage-unavailable")).toBe(true);
-		expect(requestBars[3]!.classList.contains("usage-unavailable")).toBe(true);
-		expect(document.querySelector(".detail-pane h2")?.textContent).toContain("Response #2");
-		expect(document.querySelector(".request-row.selected")?.parentElement?.querySelector(".request-group-title")?.textContent).toBe("openai/main");
-		expect(Array.from(document.querySelectorAll(".request-group-title"), (row) => row.textContent)).toEqual([
-			"openai/main", "openai/main",
-		]);
-		expect(Array.from(document.querySelectorAll<HTMLButtonElement>(".request-row"), (row) => [row.dataset.sequence, row.dataset.part])).toEqual([
-			["2", "response"], ["2", "request"], ["1", "response"], ["1", "request"],
-		]);
-		expect(Array.from(document.querySelectorAll(".request-row.selected .activity-badge"), (row) => row.textContent)).toEqual([
-			"Thinking", "Tool request: bash", "Output",
-		]);
-		expect(document.querySelector(".request-row.selected .request-activities")).toBeNull();
-		expect(document.querySelector(".request-row.selected .response-activities")?.getAttribute("aria-label")).toBe(
-			"Provider response activities: Thinking, Tool request: bash, Output",
-		);
-		const responseOverview = document.querySelector<HTMLElement>(".request-overview")!;
-		expect(responseOverview.querySelectorAll(".detail-grid > .metric")).toHaveLength(8);
-		expect(responseOverview.querySelector(".summary-label")?.textContent).toBe("Exact provider-reported usage");
-		expect(responseOverview.querySelectorAll(".usage-grid > .metric")).toHaveLength(7);
-		const tokenMetrics = Array.from(document.querySelectorAll<HTMLElement>(".token-metric"));
-		expect(tokenMetrics.map((metric) => [metric.className, metric.firstElementChild?.textContent])).toEqual([
-			["metric token-metric token-input", "Input"],
-			["metric token-metric token-cache-input", "Cache input"],
-			["metric token-metric token-cache-write", "Cache write"],
-			["metric token-metric token-output", "Output"],
-			["metric token-metric token-reasoning", "Reasoning, subset of output"],
-		]);
-		const requestRow = document.querySelector<HTMLButtonElement>('.request-row[data-sequence="2"][data-part="request"]')!;
-		requestRow.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(document.querySelector(".detail-pane h2")?.textContent).toContain("Request #2");
-		expect(Array.from(document.querySelectorAll(".request-row.selected .activity-badge"), (row) => row.textContent)).toEqual([
-			"User input", "Tool result: read",
-		]);
-		expect(document.querySelector(".request-row.selected .request-activities")?.getAttribute("aria-label")).toBe(
-			"Provider request activities: User input, Tool result: read",
-		);
-		expect(document.querySelector(".request-row.selected .response-activities")).toBeNull();
-		expect(document.querySelector(".request-overview .summary-label")?.textContent).toBe("Exact provider-reported usage");
-		expect(document.querySelectorAll(".request-overview .usage-grid > .metric")).toHaveLength(7);
+		const { document } = await load((path) => path.startsWith("/api/summary")
+			? { activatedAt: 1, epoch: 1, version: 3, complete: true, oldestSequence: 1, records }
+			: detailFor(records.find((record) => `/api/records/${record.sequence}` === path)!));
 
-		expect(document.getElementById("subagentList")?.classList.contains("hidden")).toBe(true);
-		tabs[1]!.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(document.getElementById("sourcePanel")?.classList.contains("subagent-mode")).toBe(true);
-		expect(document.getElementById("subagentList")?.classList.contains("hidden")).toBe(false);
-		expect(Array.from(document.querySelectorAll(".subagent-row"), (row) => [
-			row.querySelector("strong")?.textContent, row.querySelector("span")?.textContent,
-		])).toEqual([
-			["explorer", "explorer-1 · 1 request"], ["worker", "worker-1 · 1 request"],
-		]);
-		expect(document.querySelector(".subagent-row.selected strong")?.textContent).toBe("explorer");
-		expect(Array.from(document.querySelectorAll(".request-group-title"), (row) => row.textContent)).toEqual([
-			"openai/explorer",
-		]);
-		document.querySelectorAll<HTMLButtonElement>(".subagent-row")[1]!.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(Array.from(document.querySelectorAll(".request-group-title"), (row) => row.textContent)).toEqual([
-			"openai/worker",
-		]);
-		expect(document.querySelector(".detail-pane h2")?.textContent).toContain("Response #3");
-		tabs[0]!.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		tabs[1]!.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(document.querySelector(".subagent-row.selected strong")?.textContent).toBe("worker");
-		expect(document.querySelector(".request-row.selected")?.parentElement?.querySelector(".request-group-title")?.textContent).toBe("openai/worker");
+		expect(document.getElementById("t-count")?.textContent).toBe("3");
+		expect(document.getElementById("t-in")?.textContent).toBe("12");
+		expect(document.getElementById("t-cr")?.textContent).toBe("90");
+		expect(document.getElementById("t-hit")?.textContent).toBe("45%");
+		expect(document.getElementById("t-cost")?.textContent).toBe("$0.1100");
+		expect(document.getElementById("status")?.textContent).toContain("live · capturing since");
 
-		tabs[2]!.click();
+		const rows = Array.from(document.querySelectorAll("#rows tr"));
+		expect(rows.map((row) => row.getAttribute("data-sequence"))).toEqual(["3", "2", "1"]);
+		expect(Array.from(rows[0]!.querySelectorAll("td"), (cell) => cell.textContent)).toEqual([
+			"3", expect.any(String), "worker", "gpt-5", "…", "…", "…", "…", "…", "…", "pending",
+		]);
+		expect(rows[0]!.className).toContain("sub");
+		expect(Array.from(rows[1]!.querySelectorAll("td"), (cell) => cell.textContent).slice(4)).toEqual([
+			"2", "90", "8", "40", "90%", "2.5", "toolUse",
+		]);
+		expect(rows[1]!.querySelectorAll("td")[8]!.className).toBe("hit-hi");
+		expect(rows[0]!.className).toContain("selected");
+		expect(document.getElementById("shown")?.textContent).toBe("3 shown");
+
+		const detail = document.getElementById("detail")!;
+		expect(detail.querySelector("h2")?.textContent).toBe("Request #3 · gpt-5");
+		expect(texts(document, "details.part > summary").map((text) => text!.split(" · ")[0])).toEqual([
+			"Request parameters", "System prompt", "Tools offered (2)", "Request JSON",
+		]);
+		expect(detail.textContent).toContain("~100% cached (estimated)");
+		expect(detail.textContent).toContain("Transcript sent — 3 messages");
+		expect(texts(document, ".newmark")).toEqual(["New in this request (1 messages)"]);
+		const messages = Array.from(document.querySelectorAll("#detail details.msg"));
+		expect(messages.map((node) => node.className)).toEqual(["msg user old", "msg assistant old", "msg user"]);
+		expect(messages[0]!.querySelector(".mpreview")?.textContent).toBe("fix the bug");
+		expect(messages[0]!.querySelector(".chip")?.textContent).toBe("system reminder");
+		expect(messages[1]!.querySelector(".mpreview")?.textContent).toBe("→ read");
+		expect(messages[2]!.querySelector(".mpreview")?.textContent).toBe("← result: file body");
+		expect(detail.textContent).toContain("Waiting for the response…");
+
+		const system = document.querySelector<HTMLDetailsElement>('details.part[data-key="system"]')!;
+		system.open = true;
+		system.dispatchEvent(new (system.ownerDocument.defaultView as any).Event("toggle"));
+		expect(system.textContent).toContain("cache breakpoint");
+		expect(system.textContent).toContain("Rules.");
+
+		const filter = document.getElementById("filter") as HTMLSelectElement;
+		filter.value = "main";
+		filter.dispatchEvent(new (filter.ownerDocument.defaultView as any).Event("change"));
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(document.querySelector(".detail-pane h2")?.textContent).toContain("Response #5");
-		expect(document.querySelector(".detail-pane")?.textContent).toContain("Advisor");
-		tabs[3]!.click();
-		expect(document.querySelector(".request-list .dash-empty")?.textContent).toContain("No requests");
-		expect(document.querySelector(".detail-pane .dash-empty")?.textContent).toContain("Guardian");
-		tabs[4]!.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(document.querySelector(".detail-pane h2")?.textContent).toContain("Compaction Response #6");
-		expect(document.querySelector(".detail-pane")?.textContent).toContain("Pi-level preparation, not exact provider payload");
+		expect(Array.from(document.querySelectorAll("#rows tr"), (row) => row.getAttribute("data-sequence"))).toEqual(["2", "1"]);
+		expect(document.querySelector("#detail h2")?.textContent).toBe("Request #2 · opus-5-5");
+		expect(document.querySelector('#detail details.msg[data-key="response"]')?.textContent).toContain("Fixed it.");
+
+		(document.querySelector('#rows tr[data-sequence="1"]') as HTMLElement).click();
+		expect((document.getElementById("follow") as HTMLInputElement).checked).toBe(false);
+		expect(document.querySelector("#rows tr.selected")?.getAttribute("data-sequence")).toBe("1");
 	});
 
-	it("expands captured sections and keeps them open when a request updates", async () => {
-		const { window, document } = parseHTML(ANALYSIS_PAGE);
-		let bytes = 100;
-		let refreshInterval = () => {};
-		const summary = () => ({
-			activatedAt: 1,
-			paused: false,
-			records: [{
-				sequence: 1, run: 1, turn: 0, requestedAt: 1, provider: "github-copilot", api: "openai-responses",
-				apiLabel: "OpenAI Responses", model: "gpt-test", state: "pending", correlation: "exact", bytes,
-			}],
-		});
-		const detail = () => ({
-			...summary().records[0],
-			requestJson: JSON.stringify({
-				instructions: "Follow the system rules",
-				tools: [
-					{ name: "read", description: "Read exact files", parameters: { type: "object" } },
-					{ name: "bash", description: "Run a command", parameters: { type: "object" } },
-					{ name: "edit", description: "Edit a file", parameters: { type: "object" } },
-				],
-				afterTools: { role: "user", content: "first line\nsecond line" },
-				metadata: { "a/b~c": "decoded pointer value" },
-				model: "gpt-test",
-			}),
-			cachePlacement: "estimated",
-			sections: [
-				{ kind: "instruction", label: "instructions", pointer: "/instructions", allocatedTokens: 4, cachedTokens: 4 },
-				{ kind: "tool", label: "tool: read", pointer: "/tools/0", allocatedTokens: 8, cachedTokens: 2 },
-				{ kind: "tool", label: "tool: bash", pointer: "/tools/1", allocatedTokens: 7, cachedTokens: 1 },
-				{ kind: "conversation", label: "after tools", pointer: "/afterTools", allocatedTokens: 3, cachedTokens: 0 },
-				{ kind: "tool", label: "tool: edit", pointer: "/tools/2", allocatedTokens: 6, cachedTokens: 0 },
-				{ kind: "option", label: "model", pointer: "/model" },
-				{ kind: "option", label: "escaped", pointer: "/metadata/a~1b~0c" },
+	it("polls only for changes, drops evicted rows, and keeps open parts when a request updates", async () => {
+		let summary: Record<string, unknown> = {
+			activatedAt: 1, epoch: 4, version: 10, complete: true, oldestSequence: 1,
+			records: [summaryRecord(1), summaryRecord(2, { state: "pending", usage: undefined, completedAt: undefined, stopReason: undefined })],
+		};
+		let latest = summaryRecord(2, { state: "pending", usage: undefined, completedAt: undefined, stopReason: undefined }) as ReturnType<typeof summaryRecord>;
+		const harness = await load((path) => path.startsWith("/api/summary") ? summary : detailFor(latest));
+		const { document, paths } = harness;
+		expect(paths[0]).toBe("/api/summary");
+		expect(document.querySelector("#detail")?.textContent).toContain("Waiting for the response…");
+
+		const tools = document.querySelector<HTMLDetailsElement>('details.part[data-key="tools"]')!;
+		tools.open = true;
+
+		latest = summaryRecord(2, { version: 11 });
+		summary = { activatedAt: 1, epoch: 4, version: 11, complete: false, oldestSequence: 2, records: [latest] };
+		await harness.tick();
+		expect(paths.filter((path) => path.startsWith("/api/summary")).at(-1)).toBe("/api/summary?since=10&epoch=4");
+		expect(Array.from(document.querySelectorAll("#rows tr"), (row) => row.getAttribute("data-sequence"))).toEqual(["2"]);
+		expect(document.querySelector("#detail")?.textContent).toContain("Fixed it.");
+		expect(document.querySelector<HTMLDetailsElement>('details.part[data-key="tools"]')?.open).toBe(true);
+		expect(document.querySelector('details.part[data-key="tools"] .pbody')?.textContent).toContain("Run a command");
+
+		const requestsBefore = paths.length;
+		Object.defineProperty(document, "hidden", { value: true, configurable: true });
+		await harness.tick();
+		expect(paths.length).toBe(requestsBefore);
+		Object.defineProperty(document, "hidden", { value: false, configurable: true });
+		summary = { activatedAt: 1, epoch: 4, version: 11, complete: false, oldestSequence: 2, records: [] };
+		await harness.tick();
+		expect(paths.length).toBe(requestsBefore + 1);
+	});
+
+	it("renders OpenAI Responses and Completions conversations as messages", async () => {
+		const responses = {
+			model: "gpt-5",
+			instructions: "Be brief.",
+			tools: [{ type: "function", name: "read", description: "Read a file", parameters: { type: "object" } }],
+			input: [
+				{ role: "user", content: [{ type: "input_text", text: "open a.ts" }] },
+				{ type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] },
+				{ type: "function_call", call_id: "c1", name: "read", arguments: "{\"path\":\"a.ts\"}" },
+				{ type: "function_call_output", call_id: "c1", output: "body" },
 			],
+		};
+		const completions = {
+			model: "gpt-4o",
+			messages: [
+				{ role: "system", content: "System rules." },
+				{ role: "assistant", content: null, tool_calls: [{ id: "c2", type: "function", function: { name: "bash", arguments: "{\"command\":\"ls\"}" } }] },
+				{ role: "tool", tool_call_id: "c2", content: "a.ts" },
+			],
+		};
+		const records = [
+			summaryRecord(1, { provider: "openai", api: "openai-completions", apiLabel: "OpenAI Completions", model: "gpt-4o" }),
+			summaryRecord(2, { provider: "openai", api: "openai-responses", apiLabel: "OpenAI Responses", model: "gpt-5" }),
+		];
+		const detail = (record: ReturnType<typeof summaryRecord>, payload: Record<string, unknown>) => ({
+			...record, requestJson: JSON.stringify(payload), sections: analyzePayload(record.api, payload).sections,
+			assistantJson: JSON.stringify({ role: "assistant", content: [{ type: "text", text: "Fixed it." }] }),
+			conversationPointer: record.api === "openai-responses" ? "/input" : "/messages",
 		});
-		Object.assign(window, {
-			location: { hash: "#token=test", pathname: "/" },
-			history: { replaceState: () => {} },
-			setInterval: (callback: () => void) => { refreshInterval = callback; return 1; },
-			fetch: async (path: string) => ({
-				ok: true,
-				status: 200,
-				json: async () => path === "/api/summary" ? summary() : detail(),
-			}),
-		});
-		const script = ANALYSIS_PAGE.match(/<script>([\s\S]*)<\/script>/)?.[1];
-		vm.runInContext(script!, vm.createContext(window));
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		const { document } = await load((path) => path.startsWith("/api/summary")
+			? { activatedAt: 1, epoch: 1, version: 2, complete: true, oldestSequence: 1, records }
+			: path.endsWith("/2") ? detail(records[1]!, responses) : detail(records[0]!, completions));
 
-		const rows = Array.from(document.querySelectorAll<HTMLDetailsElement>("details.analysis-section"));
-		expect(rows).toHaveLength(7);
-		const toolGroup = document.querySelector<HTMLDetailsElement>("details.tool-section-group")!;
-		expect(toolGroup.open).toBe(false);
-		expect(toolGroup.querySelector(":scope > summary")?.textContent).toBe("Tool schemas (2)");
-		expect(toolGroup.querySelectorAll("details.analysis-section")).toHaveLength(2);
-		expect(Array.from(document.querySelectorAll<HTMLDetailsElement>(".sections > details"), (row) => row.dataset.pointer)).toEqual([
-			"/instructions", "__tool_schemas__/tools/0", "/afterTools", "/tools/2", "/model", "/metadata/a~1b~0c",
+		const rows = () => Array.from(document.querySelectorAll("#detail details.msg"), (node) => [
+			node.querySelector(".rname")?.textContent, node.querySelector(".mpreview")?.textContent,
 		]);
-		const toolContent = document.querySelector('[data-pointer="/tools/0"] pre')?.textContent;
-		expect(toolContent).toContain("Read exact files");
-		expect(toolContent).toContain('"parameters"');
-		expect(toolContent).toContain('"type": "object"');
-		const messageContent = document.querySelector('[data-pointer="/afterTools"] pre')?.textContent;
-		expect(messageContent).toBe("role: user\ncontent:\nfirst line\nsecond line");
-		expect(messageContent).not.toContain("\\n");
-		expect(document.querySelector('[data-pointer="/metadata/a~1b~0c"] pre')?.textContent).toBe("decoded pointer value");
+		expect(rows()).toEqual([
+			["user", "open a.ts"], ["assistant", "thinking"], ["assistant", "→ read"], ["tool", "← result: body"], ["assistant", "Fixed it."],
+		]);
+		expect(document.querySelector('details.part[data-key="system"] > summary')?.textContent).toContain("1 block");
+		expect(document.querySelector('details.part[data-key="tools"] > summary')?.textContent).toContain("Tools offered (1)");
 
-		const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".section-controls button"));
-		buttons[0]!.click();
-		expect(rows.every((row) => row.open)).toBe(true);
-		expect(toolGroup.open).toBe(true);
-		buttons[1]!.click();
-		expect(rows.every((row) => !row.open)).toBe(true);
-		expect(toolGroup.open).toBe(false);
-
-		const toolRow = document.querySelector<HTMLDetailsElement>('[data-pointer="/tools/0"]')!;
-		toolGroup.setAttribute("open", "");
-		toolRow.setAttribute("open", "");
-		bytes++;
-		refreshInterval();
+		(document.querySelector('#rows tr[data-sequence="1"]') as HTMLElement).click();
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		const updatedToolRow = document.querySelector<HTMLDetailsElement>('[data-pointer="/tools/0"]');
-		expect(updatedToolRow).not.toBe(toolRow);
-		expect(document.querySelector<HTMLDetailsElement>("details.tool-section-group")?.open).toBe(true);
-		expect(updatedToolRow?.open).toBe(true);
+		expect(rows()).toEqual([["assistant", "→ bash"], ["tool", "← result: a.ts"], ["assistant", "Fixed it."]]);
+		const system = document.querySelector<HTMLDetailsElement>('details.part[data-key="system"]')!;
+		system.open = true;
+		system.dispatchEvent(new (system.ownerDocument.defaultView as any).Event("toggle"));
+		expect(system.textContent).toContain("System rules.");
+	});
+
+	it("shows capture notices and restarts from a full list after clearing", async () => {
+		let summary: Record<string, unknown> = {
+			activatedAt: 1, epoch: 1, version: 3, complete: true, oldestSequence: 3,
+			diagnostic: "Analysis dropped its 2 oldest requests to stay within its limits.", records: [summaryRecord(3)],
+		};
+		const harness = await load((path) => {
+			if (path === "/api/clear") return null;
+			return path.startsWith("/api/summary") ? summary : detailFor(summaryRecord(3));
+		});
+		const { document, paths } = harness;
+		expect(document.getElementById("notice")?.textContent).toContain("dropped its 2 oldest requests");
+		summary = { activatedAt: 1, epoch: 2, version: 4, complete: true, records: [] };
+		(document.getElementById("clear") as HTMLButtonElement).click();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(paths).toContain("/api/clear");
+		expect(paths.at(-1)).toBe("/api/summary");
+		expect(document.querySelectorAll("#rows tr")).toHaveLength(0);
+		expect(document.getElementById("notice")?.classList.contains("hidden")).toBe(true);
+		expect(document.querySelector("#detail .placeholder")?.textContent).toContain("Select a request");
 	});
 });

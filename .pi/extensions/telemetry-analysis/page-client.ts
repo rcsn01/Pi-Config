@@ -1,601 +1,604 @@
+/**
+ * Browser script for the analysis page. It polls `/api/summary` for the
+ * records changed since the last poll (and not at all while the tab is
+ * hidden), renders the request table, and loads one record's detail when it
+ * is selected. Captured content is only ever inserted with textContent.
+ */
 export const ANALYSIS_PAGE_CLIENT = String.raw`
 'use strict';
 
 const requests = createDashboardRequestLifecycle();
-const subagentList = document.getElementById('subagentList');
-const requestList = document.getElementById('requestList');
-const detailPane = document.getElementById('detailPane');
-const sourceTabs = document.getElementById('sourceTabs');
-const sourcePanel = document.getElementById('sourcePanel');
-const activation = document.getElementById('activation');
-const error = document.getElementById('error');
+const POLL_MS = 1500;
+const STALE_MS = 10000;
+const fmtNumber = new Intl.NumberFormat();
+const records = new Map();
+let epoch = null;
+let version = 0;
+let activatedAt = null;
+let lastPollAt = 0;
+let polling = false;
+let selected = null;
+let rendered = { sequence: null, version: null };
+let firstRender = true;
+const seen = new Set();
 
-const tabs = [
-	{ key: 'main', label: 'Main' },
-	{ key: 'subagent', label: 'Subagents' },
-	{ key: 'advisor', label: 'Advisor' },
-	{ key: 'guardian', label: 'Guardian' },
-	{ key: 'compaction', label: 'Compaction' },
-];
-let summaries = [];
-let activeChannel = 'main';
-let selectedSubagentId = null;
-let selectedSequence = null;
-let selectedPart = 'request';
-const selectionMemory = dashCreateSelectionMemory();
-const selectionKeyOf = (sequence, part) => sequence + ':' + part;
+const $ = (id) => document.getElementById(id);
+const filter = $('filter');
+const follow = $('follow');
+const el = dashElement;
+const fmt = (value) => fmtNumber.format(value || 0);
 
-const element = dashElement;
-const fmt = dashFormatInteger;
-
-function metric(label, value, tokenClass = '') {
-	const box = element('div', 'metric' + (tokenClass ? ' token-metric ' + tokenClass : ''));
-	box.append(element('div', 'muted', label), element('div', '', value));
-	return box;
-}
-
-function usageBar(usage, className = '', composition = 'all') {
-	const bar = element('div', 'bar' + (className ? ' ' + className : ''));
-	bar.setAttribute('role', 'img');
-	if (!usage) {
-		bar.classList.add('usage-unavailable');
-		bar.title = 'Token usage not reported';
-		bar.setAttribute('aria-label', bar.title);
-		return bar;
+function json(value) {
+	try {
+		const text = JSON.stringify(value, null, 2);
+		return text === undefined ? String(value) : text;
+	} catch {
+		return String(value);
 	}
-	const reasoning = usage.reasoning || 0;
-	const segments = composition === 'request'
-		? [
-			['token-input', 'Input', usage.input],
-			['token-cache-input', 'Cache input', usage.cacheRead],
-			['token-cache-write', 'Cache write', usage.cacheWrite],
-		]
-		: composition === 'response'
-			? [
-				['token-output', 'Output', Math.max(0, usage.output - reasoning)],
-				['token-reasoning', 'Reasoning output', reasoning],
-			]
-			: [
-				['token-input', 'Input', usage.input],
-				['token-cache-input', 'Cache input', usage.cacheRead],
-				['token-cache-write', 'Cache write', usage.cacheWrite],
-				['token-output', 'Output', Math.max(0, usage.output - reasoning)],
-				['token-reasoning', 'Reasoning output', reasoning],
-			];
-	const total = segments.reduce((sum, [, , count]) => sum + count, 0);
-	const labels = [];
-	segments.forEach(([segmentClass, label, count]) => {
-		if (!count || !total) return;
-		const percent = 100 * count / total;
-		const segment = document.createElement('span');
-		segment.className = segmentClass;
-		segment.style.width = percent + '%';
-		segment.title = label + ': ' + fmt(count) + ' tokens (' + percent.toFixed(1) + '%)';
-		labels.push(segment.title);
-		bar.append(segment);
+}
+function chars(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k chars' : n + ' chars'; }
+function kilobytes(n) { return n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : (n / 1024).toFixed(1) + ' KB'; }
+function short(model) { return String(model).replace(/^claude-/, '').replace(/-\d{8}$/, ''); }
+function time(ms) { return new Date(ms).toLocaleTimeString(); }
+function hit(usage) {
+	if (!usage) return null;
+	const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
+	return prompt ? usage.cacheRead / prompt : 0;
+}
+function hitClass(value) { return value >= 0.8 ? 'hit-hi' : value >= 0.4 ? 'hit-mid' : 'hit-lo'; }
+function channelOf(record) { return record.source?.channel || 'main'; }
+function who(record) { return channelOf(record) === 'main' ? 'main' : (record.source?.displayLabel || channelOf(record)); }
+function seconds(record) { return record.completedAt ? ((record.completedAt - record.requestedAt) / 1000).toFixed(1) : '…'; }
+function stopOf(record) {
+	if (record.state === 'pending') return 'pending';
+	return record.stopReason || (record.status >= 400 ? 'HTTP ' + record.status : 'done');
+}
+function isError(record) { return record.stopReason === 'error' || record.status >= 400; }
+
+// ---- polling ----
+
+function summaryPath() {
+	return epoch === null ? '/api/summary' : '/api/summary?since=' + version + '&epoch=' + epoch;
+}
+
+function poll() {
+	if (polling || document.hidden) return;
+	polling = true;
+	requests.read('summary', summaryPath(), {
+		success(data) {
+			polling = false;
+			lastPollAt = Date.now();
+			$('error').classList.add('hidden');
+			if (data.complete) records.clear();
+			for (const record of data.records) records.set(record.sequence, record);
+			for (const sequence of records.keys()) {
+				if (data.oldestSequence === undefined || sequence < data.oldestSequence) records.delete(sequence);
+			}
+			epoch = data.epoch;
+			version = data.version;
+			activatedAt = data.activatedAt ?? null;
+			$('notice').classList.toggle('hidden', !data.diagnostic);
+			$('notice').textContent = data.diagnostic || '';
+			render();
+		},
+		failure(caught) {
+			polling = false;
+			$('error').classList.remove('hidden');
+			$('error').textContent = caught.message;
+			updateStatus();
+		},
 	});
-	bar.setAttribute('aria-label', labels.length ? labels.join(', ') : 'No token usage');
-	return bar;
 }
 
-const REQUEST_ACTIVITY_BADGES = {
-	'user-input': { label: 'User input', className: 'activity-user-input' },
-	'tool-result': { label: 'Tool result', className: 'activity-tool-result' },
-};
-const RESPONSE_ACTIVITY_BADGES = {
-	thinking: { label: 'Thinking', className: 'activity-thinking' },
-	'tool-call-request': { label: 'Tool request', className: 'activity-tool-call-request' },
-	output: { label: 'Output', className: 'activity-output' },
-};
-
-function activityText(activity, badges) {
-	const metadata = badges[activity?.kind];
-	if (!metadata) return null;
-	const labels = Array.isArray(activity.labels) ? activity.labels.filter((label) => typeof label === 'string' && label) : [];
-	const count = Number.isInteger(activity.count) && activity.count > 1 ? ' ×' + activity.count : '';
-	return metadata.label + (labels.length ? ': ' + labels.join(', ') : '') + count;
+function updateStatus() {
+	const age = lastPollAt ? Math.round((Date.now() - lastPollAt) / 1000) : null;
+	$('status').textContent = !lastPollAt
+		? 'Connecting…'
+		: !activatedAt
+			? 'Capture is not active.'
+			: 'live · capturing since ' + time(activatedAt) + ' · updated ' + (age < 2 ? 'just now' : age + 's ago');
+	$('dot').className = 'dot' + (lastPollAt && activatedAt && Date.now() - lastPollAt < STALE_MS ? '' : ' stale');
 }
 
-function activityBadgeList(activities, badges, className, ariaLabel) {
-	const values = Array.isArray(activities)
-		? activities.map((activity) => ({ activity, text: activityText(activity, badges) })).filter(({ text }) => text !== null)
-		: [];
-	if (!values.length) return null;
-	const list = element('span', className);
-	list.setAttribute('role', 'list');
-	list.setAttribute('aria-label', ariaLabel + ': ' + values.map(({ text }) => text).join(', '));
-	values.forEach(({ activity, text }) => {
-		const metadata = badges[activity.kind];
-		const badge = element('span', 'activity-badge ' + metadata.className, text);
-		badge.setAttribute('role', 'listitem');
-		badge.title = text;
-		list.append(badge);
+// ---- table ----
+
+function visible() {
+	const show = filter.value;
+	return Array.from(records.values())
+		.filter((record) => show === 'all' || channelOf(record) === show)
+		.sort((a, b) => b.sequence - a.sequence);
+}
+
+function render() {
+	const all = Array.from(records.values());
+	const totals = all.reduce((sum, record) => {
+		const usage = record.usage;
+		if (!usage) return sum;
+		sum.input += usage.input; sum.cacheRead += usage.cacheRead; sum.cacheWrite += usage.cacheWrite;
+		sum.output += usage.output; sum.cost += usage.cost?.total || 0;
+		return sum;
+	}, { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0 });
+	$('t-count').textContent = fmt(all.length);
+	$('t-in').textContent = fmt(totals.input);
+	$('t-cr').textContent = fmt(totals.cacheRead);
+	$('t-cw').textContent = fmt(totals.cacheWrite);
+	$('t-out').textContent = fmt(totals.output);
+	const totalHit = hit(totals);
+	const hasUsage = all.some((record) => record.usage);
+	$('t-hit').textContent = hasUsage ? Math.round(totalHit * 100) + '%' : '–';
+	$('t-hit').className = 'value' + (hasUsage ? ' ' + hitClass(totalHit) : '');
+	$('t-cost').textContent = hasUsage ? dashFormatCost(totals.cost, 4) : '–';
+	updateStatus();
+
+	const shown = visible();
+	if (follow.checked && shown.length) selected = shown[0].sequence;
+	if (!shown.some((record) => record.sequence === selected) && !records.has(selected)) selected = null;
+	$('shown').textContent = shown.length + ' shown';
+	$('empty').style.display = shown.length ? 'none' : 'block';
+
+	const fragment = document.createDocumentFragment();
+	for (const record of shown) {
+		const row = el('tr', [
+			channelOf(record) !== 'main' ? 'sub' : '',
+			isError(record) ? 'err' : '',
+			record.sequence === selected ? 'selected' : '',
+			!seen.has(record.sequence) && !firstRender ? 'fresh' : '',
+		].filter(Boolean).join(' '));
+		seen.add(record.sequence);
+		row.dataset.sequence = String(record.sequence);
+		row.tabIndex = 0;
+		const usage = record.usage;
+		const recordHit = hit(usage);
+		const cells = [
+			[record.sequence, 'l'], [time(record.requestedAt), 'l'], [who(record), 'l'], [short(record.model), 'l'],
+			[usage ? fmt(usage.input) : '…'], [usage ? fmt(usage.cacheRead) : '…'], [usage ? fmt(usage.cacheWrite) : '…'],
+			[usage ? fmt(usage.output) : '…'],
+			[recordHit === null ? '…' : Math.round(recordHit * 100) + '%', recordHit === null ? '' : hitClass(recordHit)],
+			[seconds(record)], [stopOf(record) + (record.correlation === 'ambiguous' ? ' ?' : ''), 'l'],
+		];
+		for (const [value, className] of cells) row.append(el('td', className || '', String(value)));
+		const choose = () => {
+			follow.checked = false;
+			selected = record.sequence;
+			render();
+		};
+		row.addEventListener('click', choose);
+		row.addEventListener('keydown', (event) => {
+			if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); }
+		});
+		fragment.append(row);
+	}
+	$('rows').replaceChildren(fragment);
+	firstRender = false;
+	syncDetail();
+}
+
+// ---- detail ----
+
+function syncDetail() {
+	const record = selected === null ? null : records.get(selected);
+	if (!record) {
+		requests.cancel('detail');
+		rendered = { sequence: null, version: null };
+		$('detail').replaceChildren(el('div', 'placeholder', 'Select a request to see what it sent and what came back.'));
+		return;
+	}
+	if (rendered.sequence === record.sequence && rendered.version === record.version) return;
+	const sameRecord = rendered.sequence === record.sequence;
+	rendered = { sequence: record.sequence, version: record.version };
+	if (!sameRecord) $('detail').replaceChildren(el('div', 'placeholder', 'Loading request #' + record.sequence + '…'));
+	requests.read('detail', '/api/records/' + record.sequence, {
+		success(detail) {
+			if (rendered.sequence !== detail.sequence) return;
+			showDetail(detail, sameRecord);
+		},
+		failure(caught) {
+			rendered = { sequence: null, version: null };
+			$('detail').replaceChildren(el('div', 'note bad', caught.message));
+		},
 	});
-	return list;
-}
-
-function activityGroup(activities, badges, groupClass, listClass, label) {
-	const list = activityBadgeList(activities, badges, listClass, 'Provider ' + label.toLowerCase() + ' activities');
-	if (!list) return null;
-	const group = element('span', 'activity-group ' + groupClass);
-	group.append(element('span', 'activity-group-label', label), list);
-	return group;
-}
-
-function activityGroups(requestActivities, responseActivities) {
-	const request = activityGroup(requestActivities, REQUEST_ACTIVITY_BADGES, 'request-activity-group', 'request-activities', 'Request');
-	const response = activityGroup(responseActivities, RESPONSE_ACTIVITY_BADGES, 'response-activity-group', 'response-activities', 'Response');
-	if (!request && !response) return null;
-	const groups = element('span', 'activity-groups');
-	if (request) groups.append(request);
-	if (response) groups.append(response);
-	return groups;
-}
-
-function usageView(usage) {
-	const box = element('div', 'usage-summary');
-	box.append(element('div', 'summary-label', 'Exact provider-reported usage'));
-	const grid = element('div', 'grid usage-grid');
-	grid.append(
-		metric('Input', fmt(usage.input), 'token-input'),
-		metric('Cache input', fmt(usage.cacheRead), 'token-cache-input'),
-		metric('Cache write', fmt(usage.cacheWrite), 'token-cache-write'),
-		metric('Output', fmt(usage.output), 'token-output'),
-		metric('Reasoning, subset of output', usage.reasoning == null ? 'not reported' : fmt(usage.reasoning), 'token-reasoning'),
-		metric('Total tokens', fmt(usage.totalTokens)),
-		metric('Total cost', dashFormatCost(usage.cost.total, 6)),
-	);
-	box.append(grid);
-
-	box.append(usageBar(usage));
-	return box;
-}
-
-function rawDetails(title, json) {
-	const details = document.createElement('details');
-	const summary = document.createElement('summary');
-	const content = document.createElement('pre');
-	summary.textContent = title == null ? '' : String(title);
-	content.textContent = json == null ? '' : String(json);
-	details.append(summary, content);
-	return details;
 }
 
 function pointerValue(root, pointer) {
-	if (pointer === '') return root;
+	if (!pointer) return root;
 	return pointer.slice(1).split('/').reduce(
 		(value, part) => value?.[part.replaceAll('~1', '/').replaceAll('~0', '~')],
 		root,
 	);
 }
 
-function readableMessage(value, kind) {
-	if (!['instruction', 'conversation', 'reasoning'].includes(kind)
-		|| value === null || typeof value !== 'object' || Array.isArray(value)
-		|| !Object.hasOwn(value, 'content')) return null;
-	const fields = Object.entries(value)
-		.filter(([key]) => key !== 'content')
-		.map(([key, fieldValue]) => key + ': ' + (typeof fieldValue === 'string'
-			? fieldValue
-			: JSON.stringify(fieldValue, null, 2)));
-	let content = value.content;
-	if (Array.isArray(content)) {
-		content = content.map((part, index) => {
-			if (part && typeof part === 'object' && typeof part.text === 'string') {
-				return '[' + (part.type || 'part ' + (index + 1)) + ']\n' + part.text;
-			}
-			return JSON.stringify(part, null, 2);
-		}).join('\n\n');
-	} else if (typeof content !== 'string') {
-		content = JSON.stringify(content, null, 2);
+function argsText(value) {
+	if (typeof value === 'string') {
+		try { return json(JSON.parse(value)); } catch { return value; }
 	}
-	return fields.concat('content:', content ?? '').join('\n');
+	return json(value ?? {});
 }
 
-function displayValue(value, kind) {
+function textOf(value) {
 	if (typeof value === 'string') return value;
-	const readable = readableMessage(value, kind);
-	if (readable !== null) return readable;
-	const json = JSON.stringify(value, null, 2);
-	return json === undefined ? 'Value is missing from the captured request.' : json;
-}
-
-function sectionDetails(section, root) {
-	const details = document.createElement('details');
-	details.className = 'analysis-section' + (section.kind === 'option' ? ' option-section' : '');
-	details.dataset.pointer = section.pointer;
-
-	const summary = document.createElement('summary');
-	if (section.kind !== 'option' && section.allocatedTokens != null) {
-		const allocated = section.allocatedTokens;
-		const cached = section.cachedTokens || 0;
-		const bar = element('div', 'section-bar');
-		const hit = element('div', 'hit');
-		const miss = element('div', 'miss');
-		hit.style.width = (allocated ? 100 * cached / allocated : 0) + '%';
-		miss.style.width = (allocated ? 100 * (allocated - cached) / allocated : 100) + '%';
-		bar.append(hit, miss);
-		summary.append(bar);
+	if (Array.isArray(value)) {
+		return value.map((part) => typeof part === 'string'
+			? part
+			: typeof part?.text === 'string' ? part.text : '[' + (part?.type || 'part') + ']').join('\n');
 	}
-
-	const label = document.createElement('span');
-	label.className = 'section-label';
-	const tokenText = section.kind === 'option'
-		? section.kind
-		: section.allocatedTokens == null
-			? section.estimatedTokens + ' locally estimated tokens'
-			: section.allocatedTokens + ' estimated tokens';
-	label.textContent = section.label + ' · ' + tokenText + ' · ' + (section.pointer || '/');
-	summary.append(label);
-
-	const content = document.createElement('pre');
-	content.className = 'section-content';
-	content.textContent = displayValue(pointerValue(root, section.pointer), section.kind);
-	details.append(summary, content);
-	return details;
+	return value == null ? '' : json(value);
 }
 
-function sectionView(detail, openPointers) {
-	const box = element('div', 'sections');
+function blockOf(part) {
+	if (typeof part === 'string') return { type: 'text', text: part };
+	if (!part || typeof part !== 'object') return { type: 'value', text: json(part) };
+	const type = String(part.type || '');
+	if (type === 'text' || type === 'input_text' || type === 'output_text') return { type: 'text', text: String(part.text ?? ''), cache: part.cache_control };
+	if (type === 'thinking') return { type: 'thinking', text: String(part.thinking ?? part.text ?? '') };
+	if (type === 'redacted_thinking') return { type: 'thinking', text: '[redacted thinking]' };
+	if (type === 'reasoning') return { type: 'thinking', text: textOf(part.summary ?? part.content ?? '') };
+	if (type === 'tool_use' || type === 'server_tool_use' || type === 'toolCall' || type === 'function_call' || type === 'custom_tool_call') {
+		return { type: 'tool_use', name: String(part.name ?? ''), text: argsText(part.input ?? part.arguments) };
+	}
+	if (type === 'tool_result' || type === 'function_call_output') {
+		return { type: 'tool_result', text: textOf(part.content ?? part.output ?? ''), isError: part.is_error === true };
+	}
+	if (type.includes('image') || type === 'document' || type.includes('file')) return { type, text: '[' + type + ']' };
+	return { type: type || 'value', text: json(part) };
+}
 
-	const controls = element('div', 'section-controls');
-	const expand = document.createElement('button');
-	const collapse = document.createElement('button');
-	expand.type = 'button';
-	collapse.type = 'button';
-	expand.textContent = 'Expand all';
-	collapse.textContent = 'Collapse all';
-	expand.addEventListener('click', () => {
-		box.querySelectorAll('details.analysis-section, details.tool-section-group').forEach((row) => {
-			row.open = true;
-		});
-	});
-	collapse.addEventListener('click', () => {
-		box.querySelectorAll('details.analysis-section, details.tool-section-group').forEach((row) => {
-			row.open = false;
-		});
-	});
-	controls.append(expand, collapse);
-	box.append(controls);
+function blocksOf(content) {
+	if (content == null) return [];
+	if (typeof content === 'string') return [{ type: 'text', text: content }];
+	if (!Array.isArray(content)) return [{ type: 'value', text: json(content) }];
+	return content.map(blockOf);
+}
 
-	try {
-		const root = JSON.parse(detail.requestJson);
-		const requestSections = detail.sections.filter((section) => section.kind !== 'option');
-		const optionSections = detail.sections.filter((section) => section.kind === 'option');
-
-		if (requestSections.length) {
-			box.append(element('div', 'section-group', 'Prompt, tools, and conversation'));
-			for (let index = 0; index < requestSections.length;) {
-				const section = requestSections[index];
-				if (section.kind !== 'tool') {
-					const row = sectionDetails(section, root);
-					if (openPointers.has(section.pointer)) row.open = true;
-					box.append(row);
-					index++;
-					continue;
-				}
-
-				const toolSections = [];
-				while (index < requestSections.length && requestSections[index].kind === 'tool') {
-					toolSections.push(requestSections[index]);
-					index++;
-				}
-				if (toolSections.length === 1) {
-					const row = sectionDetails(toolSections[0], root);
-					if (openPointers.has(toolSections[0].pointer)) row.open = true;
-					box.append(row);
-					continue;
-				}
-				const tools = document.createElement('details');
-				tools.className = 'tool-section-group';
-				tools.dataset.pointer = '__tool_schemas__' + toolSections[0].pointer;
-				tools.open = openPointers.has(tools.dataset.pointer);
-				const summary = document.createElement('summary');
-				summary.textContent = 'Tool schemas (' + toolSections.length + ')';
-				tools.append(summary);
-				toolSections.forEach((toolSection) => {
-					const row = sectionDetails(toolSection, root);
-					if (openPointers.has(toolSection.pointer)) row.open = true;
-					tools.append(row);
-				});
-				box.append(tools);
-			}
+/** One provider conversation item as a role and its blocks, for Anthropic, OpenAI, and Pi shapes. */
+function messageOf(item, fallbackRole) {
+	if (typeof item === 'string') return { role: fallbackRole || 'user', blocks: [{ type: 'text', text: item }] };
+	if (!item || typeof item !== 'object') return { role: fallbackRole || 'item', blocks: [{ type: 'value', text: json(item) }] };
+	const type = String(item.type || '');
+	if (!item.role && type) {
+		if (type.endsWith('_output')) return { role: 'tool', blocks: [{ type: 'tool_result', text: textOf(item.output) }] };
+		if (type.includes('call') || type === 'reasoning') return { role: 'assistant', blocks: [blockOf(item)] };
+	}
+	if (item.role === 'tool' || item.role === 'toolResult') {
+		return { role: 'tool', blocks: [{ type: 'tool_result', name: item.toolName || item.name || '', text: textOf(item.content), isError: item.isError === true }] };
+	}
+	const blocks = blocksOf(item.content);
+	if (Array.isArray(item.tool_calls)) {
+		for (const call of item.tool_calls) {
+			blocks.push({ type: 'tool_use', name: String(call.function?.name ?? call.name ?? ''), text: argsText(call.function?.arguments ?? call.arguments) });
 		}
-		if (optionSections.length) {
-			box.append(element('div', 'section-group', 'Request options'));
-			optionSections.forEach((section) => {
-				const row = sectionDetails(section, root);
-				if (openPointers.has(section.pointer)) row.open = true;
-				box.append(row);
-			});
+	}
+	return { role: String(item.role || fallbackRole || type || 'item'), blocks };
+}
+
+// Markup an extension or harness wraps around injected text, such as <system-reminder>.
+// Hyphenated tag names only, so ordinary HTML in a message is left alone.
+const TAG = /<([a-z]+(?:-[a-z]+)+)>([\s\S]*?)<\/\1>/g;
+function segments(text) {
+	const out = [];
+	let last = 0;
+	for (const match of text.matchAll(TAG)) {
+		if (match.index > last) out.push({ text: text.slice(last, match.index) });
+		out.push({ tag: match[1], body: match[2].trim() });
+		last = match.index + match[0].length;
+	}
+	if (last < text.length) out.push({ text: text.slice(last) });
+	return out;
+}
+function tagLabel(tag) { return tag.replaceAll('-', ' '); }
+// A non-global copy for testing: test() on the global TAG would move the lastIndex that matchAll copies.
+const HAS_TAG = new RegExp(TAG.source);
+function hasTags(text) { return HAS_TAG.test(text || ''); }
+function tagsIn(blocks) {
+	const tags = [];
+	for (const block of blocks) {
+		if ((block.type !== 'text' && block.type !== 'tool_result') || !hasTags(block.text)) continue;
+		for (const segment of segments(block.text)) if (segment.tag && !tags.includes(segment.tag)) tags.push(segment.tag);
+	}
+	return tags;
+}
+
+function taggedText(text, isProse) {
+	const box = el('div', 'tagged');
+	const parts = segments(text);
+	const chips = el('div', 'chips');
+	for (const tag of tagsIn([{ type: 'text', text }])) {
+		const count = parts.filter((part) => part.tag === tag).length;
+		chips.append(el('span', 'chip', tagLabel(tag) + (count > 1 ? ' ×' + count : '')));
+	}
+	box.append(chips);
+	for (const part of parts) {
+		if (!part.tag) {
+			if (part.text.trim()) box.append(el('pre', isProse ? 'prose own' : 'own', part.text.trim()));
+			continue;
 		}
-	} catch (caught) {
-		box.append(element('div', 'alert', 'Could not parse the captured request JSON: ' + caught.message));
+		const card = el('details', 'reminder');
+		const summary = el('summary');
+		summary.append(el('span', 'chip', tagLabel(part.tag)), el('span', 'preview', part.body.replace(/\s+/g, ' ').slice(0, 110)));
+		card.append(summary, el('pre', '', part.body));
+		box.append(card);
 	}
 	return box;
 }
 
-function expandedPointers() {
-	return new Set(Array.from(
-		detailPane.querySelectorAll('details.analysis-section[open], details.tool-section-group[open]'),
-		(row) => row.dataset.pointer,
-	));
-}
-
-function itemFingerprint(item, part) {
-	return [part, item.sequence, item.state, item.bytes, item.status, item.diagnostic, JSON.stringify(item.requestActivities), JSON.stringify(item.responseActivities)].join(':');
-}
-
-function channelOf(item) {
-	return item.source?.channel || 'main';
-}
-
-function subagentIdOf(item) {
-	return item.source?.invocationId || 'legacy';
-}
-
-function availableSubagents() {
-	const grouped = new Map();
-	for (const item of summaries) {
-		if (channelOf(item) !== 'subagent') continue;
-		const id = subagentIdOf(item);
-		const existing = grouped.get(id);
-		if (existing) existing.count++;
-		else grouped.set(id, { id, label: item.source?.displayLabel || id, count: 1 });
+function blockNode(block) {
+	const wrap = el('div', 'block');
+	const head = el('div', 'btype');
+	head.append(el('span', '', block.type.replaceAll('_', ' ')));
+	if (block.name) head.append(document.createTextNode(' · '), el('b', '', block.name));
+	if (block.isError) head.append(document.createTextNode(' · '), el('span', 'errtag', 'error'));
+	if (block.cache) head.append(document.createTextNode(' · '), el('span', 'cachetag', 'cache breakpoint' + (block.cache.ttl ? ' ' + block.cache.ttl : '')));
+	wrap.append(head);
+	if ((block.type === 'text' || block.type === 'tool_result') && hasTags(block.text)) {
+		wrap.append(taggedText(block.text, block.type === 'text'));
+		return wrap;
 	}
-	return Array.from(grouped.values());
-}
-
-function syncSelectedSubagent() {
-	if (activeChannel !== 'subagent') return;
-	const agents = availableSubagents();
-	if (!agents.some((agent) => agent.id === selectedSubagentId)) {
-		selectedSubagentId = agents[0]?.id ?? null;
+	const body = el('pre', block.type === 'text' ? 'prose' : '', block.text || '');
+	if (block.type === 'thinking') {
+		const fold = el('details');
+		fold.append(el('summary', '', 'show thinking'), body);
+		wrap.append(fold);
+	} else {
+		wrap.append(body);
 	}
+	return wrap;
 }
 
-function selectionKey() {
-	return activeChannel === 'subagent' ? 'subagent\u0000' + (selectedSubagentId || '') : activeChannel;
-}
-
-function visibleSummaries() {
-	return summaries.filter((item) => channelOf(item) === activeChannel
-		&& (activeChannel !== 'subagent' || subagentIdOf(item) === selectedSubagentId));
-}
-
-function defaultPart(item) {
-	return item.state === 'complete' ? 'response' : 'request';
-}
-
-function renderEmptyDetail(message) {
-	requests?.cancel('detail');
-	detailPane.removeAttribute('data-selection');
-	detailPane.replaceChildren(element('div', 'dash-empty', message));
-}
-
-const workspace = dashCreateListDetailWorkspace({
-	memory: selectionMemory,
-	scopeKey: selectionKey,
-	offers: () => visibleSummaries().flatMap((item) => {
-		const defaultKey = selectionKeyOf(item.sequence, defaultPart(item));
-		const otherKey = selectionKeyOf(item.sequence, defaultPart(item) === 'response' ? 'request' : 'response');
-		return [defaultKey, otherKey];
-	}),
-	select(key) {
-		if (key == null) {
-			selectedSequence = null;
-			selectedPart = 'request';
-			return;
+function stripTags(text) { return (text || '').replace(TAG, ' ').replace(/\s+/g, ' ').trim(); }
+function preview(blocks) {
+	const bits = blocks.map((block) => {
+		if (block.type === 'text') return stripTags(block.text);
+		if (block.type === 'tool_use') return '→ ' + (block.name || 'tool');
+		if (block.type === 'tool_result') {
+			const text = stripTags(block.text);
+			return (block.isError ? '✗ ' : '← ') + 'result' + (text ? ': ' + text : '');
 		}
-		const separator = key.indexOf(':');
-		selectedSequence = Number(key.slice(0, separator));
-		selectedPart = key.slice(separator + 1);
-	},
-	renderLists() {
-		renderSubagentList();
-		renderRequestList();
-	},
-	fingerprint: () => {
-		const item = selectedItem();
-		return item ? itemFingerprint(item, selectedPart) : null;
-	},
-	renderEmpty: () => renderEmptyDetail(emptyMessage()),
-	renderDetail({ isCurrent, invalidate }) {
-		const item = selectedItem();
-		const part = selectedPart;
-		const detailSelection = selectionKeyOf(item.sequence, part);
-		const openPointers = detailPane.dataset.selection === detailSelection
-			? expandedPointers()
-			: new Set();
-		detailPane.dataset.selection = detailSelection;
-		detailPane.replaceChildren(element('div', 'status', 'Loading ' + part + ' #' + item.sequence + '...'));
-		requests.read('detail', '/api/records/' + item.sequence, {
-			success(detail) {
-				if (!isCurrent()) return;
-				const isRequest = part === 'request';
-				const heading = document.createElement('h2');
-				const prefix = detail.source?.channel === 'compaction' ? 'Compaction ' : '';
-				heading.textContent = prefix + (isRequest ? 'Request #' : 'Response #') + item.sequence + ' · ' + detail.provider + '/' + detail.model;
-				const overview = element('div', 'request-overview');
-				const grid = element('div', 'grid detail-grid');
-				grid.append(
-					metric('Source', (detail.source?.displayLabel || 'Main agent') + ' · ' + (detail.source?.invocationId || 'legacy')),
-					metric('Run / turn', detail.run + ' / ' + detail.turn),
-					metric('API', detail.api),
-					metric(isRequest ? 'Payload type' : 'Response type', detail.apiLabel),
-					metric('Payload fidelity', detail.fidelity === 'pi-preparation' ? 'Pi-level preparation, not exact provider payload' : 'Exact provider payload'),
-					metric(
-						'HTTP status',
-						isRequest
-							? 'See response item'
-							: detail.status == null ? (detail.statusEvidence?.join(', ') || 'unavailable') : detail.status,
-					),
-					metric('Correlation', detail.correlation),
-					metric('Retained bytes', fmt(detail.bytes)),
-				);
-				overview.append(grid);
-				if (detail.usage) overview.append(usageView(detail.usage));
-				detailPane.replaceChildren(heading, overview);
+		return block.type;
+	}).filter(Boolean);
+	return bits.join(' · ').slice(0, 160) || (blocks.length ? '' : '(empty)');
+}
 
-				if (detail.diagnostic) detailPane.append(element('div', 'alert', detail.diagnostic));
-				if (isRequest) {
-					detailPane.append(
-						sectionView(detail, openPointers),
-						rawDetails('Complete logical request JSON', detail.requestJson),
-					);
-				} else if (detail.assistantJson) {
-					detailPane.append(rawDetails('Complete Pi-normalized provider response JSON', detail.assistantJson));
-				} else {
-					detailPane.append(element('div', 'dash-empty', 'Provider response not captured yet.'));
+function msgNode(message, { open = false, key } = {}) {
+	const node = el('details', 'msg ' + message.role);
+	if (key) node.dataset.key = key;
+	const summary = el('summary', 'role');
+	summary.append(el('span', 'rname', message.role), el('span', 'mpreview', preview(message.blocks)));
+	const tags = tagsIn(message.blocks);
+	for (const tag of tags.slice(0, 3)) summary.append(el('span', 'chip mini', tagLabel(tag)));
+	if (tags.length > 3) summary.append(el('span', 'chip mini', '+' + (tags.length - 3)));
+	node.append(summary);
+	const fill = () => {
+		if (!node.open || node.dataset.filled) return;
+		node.dataset.filled = '1';
+		if (!message.blocks.length) node.append(el('div', 'block note', '(empty)'));
+		for (const block of message.blocks) node.append(blockNode(block));
+	};
+	node.addEventListener('toggle', fill);
+	if (open) { node.open = true; fill(); }
+	return node;
+}
+
+function partNode(key, title, size, fillBody) {
+	const part = el('details', 'part');
+	part.dataset.key = key;
+	const summary = el('summary', '', title);
+	summary.append(el('span', 'psize', size ? ' · ' + size : ''));
+	const body = el('div', 'pbody');
+	part.append(summary, body);
+	part.addEventListener('toggle', () => {
+		if (part.open && !body.childNodes.length) fillBody(body);
+	});
+	return part;
+}
+
+function estimateText(sections) {
+	const allocated = sections.reduce((sum, section) => sum + (section.allocatedTokens ?? section.estimatedTokens ?? 0), 0);
+	if (!allocated) return '';
+	const cachedKnown = sections.some((section) => section.cachedTokens != null);
+	const cached = sections.reduce((sum, section) => sum + (section.cachedTokens || 0), 0);
+	return '≈' + fmt(allocated) + ' tokens' + (cachedKnown ? ', ~' + Math.round(100 * cached / allocated) + '% cached (estimated)' : '');
+}
+
+function toolOf(value) {
+	const tool = value && typeof value === 'object' ? value : {};
+	const fn = tool.function && typeof tool.function === 'object' ? tool.function : tool;
+	const { name, description, ...schema } = fn;
+	return { name: String(name ?? tool.type ?? 'tool'), description: String(description ?? ''), schema };
+}
+
+function systemBlocks(value) {
+	if (typeof value === 'string') return [{ type: 'system', text: value }];
+	if (Array.isArray(value)) return value.map((part) => ({ ...blockOf(part), type: 'system' }));
+	if (value && typeof value === 'object' && 'content' in value) {
+		return blocksOf(value.content).map((block) => ({ ...block, type: String(value.role || 'system') }));
+	}
+	return [{ type: 'system', text: json(value) }];
+}
+
+function setupSection(detail, root) {
+	const fragment = document.createDocumentFragment();
+	fragment.append(el('div', 'section', 'Request setup'));
+	const options = detail.sections.filter((section) => section.kind === 'option');
+	const instructions = detail.sections.filter((section) => section.kind === 'instruction');
+	const tools = detail.sections.filter((section) => section.kind === 'tool');
+	if (options.length) {
+		fragment.append(partNode('params', 'Request parameters', options.map((section) => section.label).join(', '), (body) => {
+			const params = {};
+			for (const section of options) params[section.label] = pointerValue(root, section.pointer);
+			body.append(el('pre', '', json(params)));
+		}));
+	}
+	if (instructions.length) {
+		const blocks = instructions.flatMap((section) => systemBlocks(pointerValue(root, section.pointer)));
+		const size = blocks.length + (blocks.length === 1 ? ' block, ' : ' blocks, ')
+			+ chars(blocks.reduce((sum, block) => sum + (block.text || '').length, 0));
+		fragment.append(partNode('system', 'System prompt', [size, estimateText(instructions)].filter(Boolean).join(' · '), (body) => {
+			for (const block of blocks) body.append(blockNode(block));
+		}));
+	}
+	if (tools.length) {
+		const list = tools.map((section) => toolOf(pointerValue(root, section.pointer)));
+		const size = list.length + ' tools, ' + chars(list.reduce((sum, tool) => sum + tool.description.length, 0));
+		fragment.append(partNode('tools', 'Tools offered (' + list.length + ')', [size, estimateText(tools)].filter(Boolean).join(' · '), (body) => {
+			for (const tool of list) {
+				const node = blockNode({ type: 'tool', name: tool.name, text: tool.description });
+				if (Object.keys(tool.schema).length) {
+					const schema = el('details');
+					schema.append(el('summary', '', 'input schema & settings'), el('pre', '', json(tool.schema)));
+					node.append(schema);
 				}
-			},
-			failure(caught) {
-				invalidate();
-				detailPane.replaceChildren(element('div', 'alert', caught.message));
-			},
-		});
-	},
-});
-
-function selectedItem() {
-	return visibleSummaries().find((item) => item.sequence === selectedSequence) ?? null;
-}
-
-function emptyMessage() {
-	if (activeChannel === 'subagent') {
-		const subagent = availableSubagents().find((agent) => agent.id === selectedSubagentId);
-		return 'No captured requests for ' + (subagent?.label || 'Subagents') + '.';
+				body.append(node);
+			}
+		}));
 	}
-	return 'No captured requests for ' + (tabs.find((tab) => tab.key === activeChannel)?.label || activeChannel) + '.';
+	if (!options.length && !instructions.length && !tools.length) {
+		fragment.append(el('div', 'note', 'This request has no separate parameters, system prompt, or tools.'));
+	}
+	return fragment;
 }
 
-const sourceTablist = dashCreateTablist({
-	host: sourceTabs,
-	tabs,
-	initialKey: activeChannel,
-	buttonClass: 'source-tab',
-	ariaLabel: 'Request sources',
-	controls: 'sourcePanel',
-	countOf: (channel) => ' (' + summaries.filter((item) => channelOf(item) === channel).length + ')',
-	onActivate(tab, { focused }) {
-		if (activeChannel === tab.key) {
-			if (focused) sourceTablist.focus(tab.key);
-			return;
+/** Conversation items in send order, with their index in the conversation array when they have one. */
+function transcriptOf(detail, root) {
+	const prefix = detail.conversationPointer ? detail.conversationPointer + '/' : null;
+	const items = [];
+	for (const section of detail.sections) {
+		if (section.kind !== 'conversation' && section.kind !== 'reasoning') continue;
+		const value = pointerValue(root, section.pointer);
+		const index = prefix && section.pointer.startsWith(prefix) ? Number(section.pointer.slice(prefix.length)) : null;
+		if (Array.isArray(value) && index === null) {
+			for (const item of value) items.push({ message: messageOf(item, section.label), index: null });
+		} else {
+			items.push({ message: messageOf(value, section.label), index });
 		}
-		activeChannel = tab.key;
-		sourcePanel.setAttribute('aria-labelledby', 'tab-' + tab.key);
-		sourcePanel.classList.toggle('subagent-mode', activeChannel === 'subagent');
-		subagentList.classList.toggle('hidden', activeChannel !== 'subagent');
-		syncSelectedSubagent();
-		workspace.sync();
-		if (focused) sourceTablist.focus(tab.key);
-	},
-});
+	}
+	return items;
+}
 
-function renderSubagentList() {
-	subagentList.replaceChildren();
-	if (activeChannel !== 'subagent') return;
-	const agents = availableSubagents();
-	if (!agents.length) {
-		subagentList.append(element('div', 'dash-empty', 'No subagents captured in this session.'));
+function rawNode(key, title, text) {
+	return partNode(key, title, text ? kilobytes(text.length) : '', (body) => {
+		let pretty = text;
+		try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+		body.append(el('pre', '', pretty));
+	});
+}
+
+function showDetail(detail, rerender) {
+	const pane = $('detail');
+	const openKeys = rerender
+		? new Set(Array.from(pane.querySelectorAll('details[data-key]'), (node) => node.open ? node.dataset.key : null).filter(Boolean))
+		: new Set();
+	const scrollTop = pane.scrollTop;
+	let root;
+	try {
+		root = JSON.parse(detail.requestJson);
+	} catch (caught) {
+		pane.replaceChildren(el('div', 'note bad', 'Could not parse the captured request JSON: ' + caught.message));
 		return;
 	}
-	agents.forEach((agent) => {
-		const button = document.createElement('button');
-		button.type = 'button';
-		button.className = 'subagent-row dash-row' + (agent.id === selectedSubagentId ? ' selected' : '');
-		button.setAttribute('aria-pressed', agent.id === selectedSubagentId ? 'true' : 'false');
-		const title = document.createElement('strong');
-		title.textContent = agent.label;
-		const meta = document.createElement('span');
-		meta.textContent = agent.id + ' · ' + agent.count + (agent.count === 1 ? ' request' : ' requests');
-		button.append(title, meta);
-		button.addEventListener('click', () => {
-			if (agent.id === selectedSubagentId) return;
-			selectedSubagentId = agent.id;
-			workspace.sync();
-		});
-		subagentList.append(button);
-	});
-}
+	const usage = detail.usage;
+	const transcript = transcriptOf(detail, root);
+	const fragment = document.createDocumentFragment();
+	fragment.append(el('h2', '', (channelOf(detail) === 'compaction' ? 'Compaction ' : '') + 'Request #' + detail.sequence + ' · ' + short(detail.model)));
+	fragment.append(el('div', 'meta', [
+		time(detail.requestedAt), who(detail), detail.provider, detail.apiLabel, 'run ' + detail.run + ' turn ' + detail.turn,
+		detail.status != null ? 'HTTP ' + detail.status : null,
+		detail.correlation === 'ambiguous' ? 'response match ambiguous' : null,
+		kilobytes(detail.bytes),
+	].filter(Boolean).join(' · ')));
 
-function renderRequestList() {
-	requestList.replaceChildren();
-	const visible = visibleSummaries();
-	if (!visible.length) {
-		requestList.append(element('div', 'dash-empty', 'No requests captured in this tab.'));
-		return;
+	const kv = el('div', 'kv');
+	const recordHit = hit(usage);
+	const pairs = [
+		['Messages sent', fmt(transcript.length)],
+		['Input', usage ? fmt(usage.input) : '…'], ['Cache read', usage ? fmt(usage.cacheRead) : '…'],
+		['Cache write', usage ? fmt(usage.cacheWrite) : '…'], ['Output', usage ? fmt(usage.output) : '…'],
+		['Hit', recordHit === null ? '…' : Math.round(recordHit * 100) + '%'], ['Seconds', seconds(detail)],
+		['Stop', stopOf(detail)], ['Cost', usage ? dashFormatCost(usage.cost?.total || 0, 4) : '…'],
+	];
+	for (const [label, value] of pairs) {
+		const cell = el('div');
+		cell.append(el('div', 'k', label), el('div', 'v', value));
+		kv.append(cell);
 	}
-	visible.forEach((item) => {
-		const group = element('div', 'request-group');
-		group.dataset.sequence = String(item.sequence);
-		group.setAttribute('role', 'group');
-		group.setAttribute('aria-label', item.provider + '/' + item.model);
-		group.append(element('strong', 'request-group-title', item.provider + '/' + item.model));
-		for (const part of ['response', 'request']) {
-			const selected = item.sequence === selectedSequence && part === selectedPart;
-			const button = document.createElement('button');
-			button.type = 'button';
-			button.dataset.part = part;
-			button.dataset.sequence = String(item.sequence);
-			button.className = 'request-row dash-row' + (selected ? ' selected' : '');
-			button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+	fragment.append(kv);
+	if (detail.diagnostic) fragment.append(el('div', 'note bad', detail.diagnostic));
+	if (detail.fidelity === 'pi-preparation') fragment.append(el('div', 'note', 'Pi-level preparation, not the exact provider payload.'));
 
-			const at = part === 'response' ? (item.completedAt ?? item.requestedAt) : item.requestedAt;
-			const time = new Date(at).toLocaleTimeString();
-			const meta = document.createElement('span');
-			meta.textContent = time;
-			const activities = part === 'request'
-				? activityGroups(item.requestActivities, [])
-				: activityGroups([], item.responseActivities);
-			if (activities) button.append(activities);
-			button.append(meta, usageBar(item.usage, 'request-usage-bar', part));
-			button.addEventListener('click', () => {
-				workspace.sync(selectionKeyOf(item.sequence, part));
-			});
-			group.append(button);
+	fragment.append(setupSection(detail, root));
+
+	fragment.append(el('div', 'section', 'Transcript sent — ' + fmt(transcript.length) + ' messages'));
+	const jumps = el('div', 'controls-inline');
+	const toNew = el('button', 'jump', 'Jump to new in this request ↓');
+	const toResponse = el('button', 'jump', 'Jump to response ↓');
+	toNew.type = 'button';
+	toResponse.type = 'button';
+	jumps.append(toNew, toResponse);
+	fragment.append(jumps);
+	const shared = detail.sharedPrefix;
+	let mark = null;
+	transcript.forEach(({ message, index }, position) => {
+		const isNew = shared == null || index === null || index >= shared;
+		if (!mark && shared != null && isNew && position > 0) {
+			mark = el('div', 'newmark', 'New in this request (' + (transcript.length - position) + ' messages)');
+			fragment.append(mark);
 		}
-		requestList.append(group);
+		const node = msgNode(message, { key: 'msg-' + position });
+		if (!isNew) node.classList.add('old');
+		fragment.append(node);
 	});
+	if (!transcript.length) fragment.append(el('div', 'note', 'No conversation items in this request.'));
+
+	const responseHead = el('div', 'section', 'Response');
+	fragment.append(responseHead);
+	if (detail.assistantJson) {
+		let message;
+		try { message = JSON.parse(detail.assistantJson); } catch { message = null; }
+		if (message?.errorMessage) fragment.append(el('div', 'note bad', String(message.errorMessage)));
+		fragment.append(msgNode(message ? messageOf({ ...message, role: 'assistant' }) : { role: 'assistant', blocks: [] }, { open: true, key: 'response' }));
+	} else {
+		fragment.append(el('div', 'note', detail.state === 'pending' ? 'Waiting for the response…' : 'The response was not kept.'));
+	}
+
+	fragment.append(el('div', 'section', 'Raw JSON'));
+	fragment.append(rawNode('raw-request', 'Request JSON', detail.requestJson));
+	if (detail.assistantJson) fragment.append(rawNode('raw-response', 'Response JSON (Pi-normalized)', detail.assistantJson));
+
+	pane.replaceChildren(fragment);
+	for (const node of pane.querySelectorAll('details[data-key]')) {
+		if (openKeys.has(node.dataset.key) && !node.open) {
+			node.open = true;
+			node.dispatchEvent(new Event('toggle'));
+		}
+	}
+	const scrollTo = (node) => { if (node && node.scrollIntoView) node.scrollIntoView({ block: 'start' }); };
+	toNew.addEventListener('click', () => scrollTo(mark));
+	toResponse.addEventListener('click', () => scrollTo(responseHead));
+	if (rerender) pane.scrollTop = scrollTop;
+	else if (mark) scrollTo(mark);
 }
 
-function refresh() {
-	requests.read('summary', '/api/summary', {
-		success(data) {
-			error.classList.add('hidden');
-			activation.classList.toggle('hidden', Boolean(data.activatedAt));
-			activation.textContent = data.activatedAt ? '' : 'Capture is not active.';
-			const paused = document.getElementById('paused');
-			paused.classList.toggle('hidden', !data.paused);
-			document.getElementById('pausedText').textContent = data.diagnostic || 'Capture paused.';
+// ---- wiring ----
 
-			summaries = data.records.slice().reverse();
-			syncSelectedSubagent();
-			sourceTablist.update();
-			workspace.sync();
-		},
-		failure(caught) {
-			activation.classList.add('hidden');
-			error.classList.remove('hidden');
-			error.textContent = caught.message;
-		},
-	});
-}
-
-document.getElementById('clear').addEventListener('click', async () => {
-	await requests.mutate('clear', '/api/clear', { method: 'POST' });
-	refresh();
+filter.addEventListener('change', render);
+follow.addEventListener('change', () => { if (follow.checked) render(); });
+$('clear').addEventListener('click', async () => {
+	try {
+		await requests.mutate('clear', '/api/clear', { method: 'POST' });
+	} catch (caught) {
+		$('error').classList.remove('hidden');
+		$('error').textContent = caught.message;
+	}
+	epoch = null;
+	poll();
 });
 
-if (!dashboardRequiresLifecycle(requests, {
-	fatal: error,
-	content: sourcePanel,
+if (dashboardRequiresLifecycle(requests, {
+	fatal: $('error'),
+	content: document.querySelector('.split'),
 	message: 'The capability token is missing from the URL fragment.',
 	disable: ['clear'],
 })) {
-	activation.classList.add('hidden');
-} else {
-	refresh();
-	setInterval(refresh, 1500);
+	poll();
+	setInterval(() => { updateStatus(); poll(); }, POLL_MS);
+	document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 }
 `;

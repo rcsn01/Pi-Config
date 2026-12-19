@@ -13,9 +13,14 @@ function requestWithHost(port: string, token: string, host: string): Promise<num
 	});
 }
 
+const queries: unknown[] = [];
+
 function source() {
 	return {
-		getSummary: () => ({ activatedAt: 1, paused: false, retainedBytes: 0, limits: { recordBytes: 1, totalBytes: 2 }, records: [] }),
+		getSummary: (query?: unknown) => {
+			queries.push(query);
+			return { activatedAt: 1, epoch: 1, version: 0, complete: true, evicted: 0, retainedBytes: 0, limits: { recordBytes: 1, totalBytes: 2, records: 3 }, records: [] };
+		},
 		getRecord: (sequence: number) => sequence === 7 ? ({ sequence: 7, requestJson: "{}" }) as any : undefined,
 		clear: () => {},
 	};
@@ -44,6 +49,9 @@ describe("analysis loopback server", () => {
 		const summary = await fetch(base + "/api/summary", { headers });
 		expect(summary.status).toBe(200);
 		expect(await summary.json()).toMatchObject({ activatedAt: 1 });
+		expect((await fetch(base + "/api/summary?since=5&epoch=2", { headers })).status).toBe(200);
+		expect((await fetch(base + "/api/summary?since=x", { headers })).status).toBe(200);
+		expect(queries.slice(-3)).toEqual([{}, { since: 5, epoch: 2 }, {}]);
 		expect((await fetch(base + "/api/records/7", { headers })).status).toBe(200);
 		expect((await fetch(base + "/api/records/8", { headers })).status).toBe(404);
 		expect((await fetch(base + "/api/clear", { method: "POST", headers })).status).toBe(204);

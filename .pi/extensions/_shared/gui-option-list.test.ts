@@ -1,6 +1,6 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
-import { pickGuiOption, pickGuiOptions } from "./gui-option-list.ts";
+import { pickGuiOption, pickGuiOptions, pickGuiOptionWithKeys } from "./gui-option-list.ts";
 
 function theme() {
 	return {
@@ -153,5 +153,38 @@ describe("GUI option list", () => {
 		} as any;
 		await expect(pickGuiOptions(ctx, { title: "Choose options", options: [...options] }))
 			.resolves.toBeUndefined();
+	});
+});
+
+describe("GUI option list key actions", () => {
+	const keyedOptions = [
+		{ value: "alpha", label: "Alpha", checked: true },
+		{ value: "beta", label: "Beta" },
+		{ value: "add", label: "Add" },
+	];
+
+	it("returns the highlighted option with the pressed action key and shows its hint", async () => {
+		const h = tuiHarness((component) => {
+			expect(component.render(80).join("\n")).toContain("x cancel · e edit");
+			component.handleInput("j");
+			component.handleInput("e");
+		});
+
+		await expect(pickGuiOptionWithKeys(h.ctx, { title: "Pick", options: keyedOptions }, [
+			{ key: "e", description: "edit" },
+		])).resolves.toEqual({ value: "beta", key: "e" });
+	});
+
+	it("ignores an action key on rows it does not apply to", async () => {
+		const h = tuiHarness((component) => {
+			component.handleInput("j");
+			component.handleInput("j");
+			component.handleInput("e");
+			component.handleInput("y");
+		});
+
+		await expect(pickGuiOptionWithKeys(h.ctx, { title: "Pick", options: keyedOptions }, [
+			{ key: "e", description: "edit", appliesTo: (value) => value !== "add" },
+		])).resolves.toEqual({ value: "add" });
 	});
 });

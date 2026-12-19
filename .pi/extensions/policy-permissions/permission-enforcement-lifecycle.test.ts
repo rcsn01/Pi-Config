@@ -28,7 +28,8 @@ function createHarness(options: {
 	const adapter: PermissionEnforcementLifecycleAdapter<Record<string, never>> = {
 		loadMode: vi.fn(() => {
 			if (options.loadError) throw options.loadError;
-			return options.mode;
+			// Most cases exercise default-mode prompts; the built-in fallback is auto-review.
+			return options.mode ?? ({ mode: "default", setAt: 0 } satisfies ModeState);
 		}),
 		saveMode: vi.fn(() => {
 			if (options.saveError) throw options.saveError;
@@ -132,9 +133,9 @@ describe("PermissionEnforcementLifecycle", () => {
 		expect(harness.lifecycle.approveLastDenied()).toEqual({ kind: "none" });
 	});
 
-	it("falls back to default mode when loading fails", () => {
+	it("falls back to auto-review when loading fails", () => {
 		const harness = createHarness({ loadError: new Error("bad state") });
-		expect(harness.lifecycle.mode.mode).toBe("default");
+		expect(harness.lifecycle.mode.mode).toBe("auto-review");
 	});
 
 	it("matches one-shot approval with canonical object ordering and consumes it once", async () => {

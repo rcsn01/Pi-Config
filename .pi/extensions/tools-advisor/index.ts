@@ -2,6 +2,7 @@ import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { declareStatus } from "../_shared/status-registry.ts";
+import { declareProfileModelSlot } from "../_shared/profile-model-slots.ts";
 import { Text } from "@earendil-works/pi-tui";
 import {
 	mutateSettingsDocument,
@@ -138,8 +139,42 @@ export function formatAdvisorStatus(settings: Pick<AdvisorSettings, "enabled" | 
 	return `advisor(${shortModelName})`;
 }
 
+/**
+ * Declare the Advisor Profile model slot. Editing sets the model and thinking
+ * level only; whether the advisor is enabled stays with `/advisor on|off`.
+ */
+function declareAdvisorProfileSlot(): void {
+	declareProfileModelSlot({
+		id: "advisor",
+		label: "Advisor",
+		order: 40,
+		describe(document) {
+			const settings = parseAdvisorSettings(document);
+			if (!settings.model) return "not set";
+			const thinking = settings.thinkingLevel ? ` · ${settings.thinkingLevel}` : "";
+			return `${settings.model}${thinking}${settings.enabled ? "" : " (off)"}`;
+		},
+		async edit(ctx, settingsPath) {
+			const current = loadAdvisorSettings(settingsPath);
+			const previous = parseStoredReference(current.model);
+			const selection = await pickModelAndThinking(ctx, {
+				previous: { ...previous, thinkingLevel: current.thinkingLevel },
+				currentModel: previous ? await resolveStoredAdvisorModel(ctx, previous) : undefined,
+				modelTitle: "Select advisor model",
+			});
+			if (!selection) return;
+			await updateAdvisorSettings(settingsPath, (settings) => ({
+				...settings,
+				model: modelKey(selection.model),
+				thinkingLevel: selection.thinkingLevel,
+			}));
+		},
+	});
+}
+
 export function createAdvisorExtension(dependencies: AdvisorExtensionDependencies = {}) {
 	return function advisorExtensionFactory(pi: ExtensionAPI): void {
+		declareAdvisorProfileSlot();
 		const settingsFilePath = dependencies.settingsPath ?? PROJECT_SETTINGS_PATH;
 		let settingsPath = settingsFilePath;
 		let settings: AdvisorSettings = { enabled: false, maxTokens: DEFAULT_MAX_TOKENS };

@@ -39,7 +39,7 @@ Namespaced and additive; readers ignore unknown keys.
 | Concern | Winner first |
 | --- | --- |
 | Profile | session entry → handoff → project `profile` → none |
-| Approval mode | project `permissions.mode` → `"default"` |
+| Approval mode | project `permissions.mode` → `"auto-review"` |
 | Exec policy | global rules → project `execPolicy.rules` → global `defaultAction` (global always wins) |
 
 Notes:
@@ -52,7 +52,7 @@ Notes:
 - The project document is the only mode store. Nothing is written into the
   repo when merely loading; the first `/permissions` change creates it.
 - Untrusted projects ignore `.pi/pi-config.json` entirely. Their mode starts
-  at `"default"` and a `/permissions` change lasts for the session only.
+  at `"auto-review"` and a `/permissions` change lasts for the session only.
 - The project `profile` is the only persisted Profile marker. `/profile`
   writes it; `compaction.keepRecentTokens` is still projected into
   `.pi/settings.json` because pi reads it from there. The profile is not

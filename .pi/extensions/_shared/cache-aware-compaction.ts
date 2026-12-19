@@ -9,6 +9,7 @@ import {
 	type ExtensionContext,
 	type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { mainAgentCacheRetention } from "./prompt-cache.ts";
 import {
 	getToolOutputRetention,
 	type RetentionMessage,
@@ -62,6 +63,33 @@ function activeTools(pi: ExtensionAPI): Tool[] {
 			? [{ name: tool.name, description: tool.description, parameters: tool.parameters }]
 			: [];
 	});
+}
+
+/**
+ * The provider context for the summary request. It must start with the exact
+ * prefix the agent sent, or the request cannot read the prompt cache.
+ *
+ * A branch that carries its own system messages (the session's prompt and
+ * tool loadout, including later changes) is sent as it is: that is how the
+ * agent sends it. Adding `systemPrompt` and `tools` here would put a second,
+ * current system message in front of the session's own, so the prefix would
+ * differ from the first token. Older branches without system messages get the
+ * system prompt the agent sent and the current tools.
+ */
+function requestContext(
+	messages: Context["messages"],
+	instruction: Context["messages"][number],
+	systemPrompt: () => string,
+	pi: ExtensionAPI,
+): Context {
+	if (messages[0]?.role === "system") return { messages: [...messages, instruction] };
+	return { systemPrompt: systemPrompt(), messages: [...messages, instruction], tools: activeTools(pi) };
+}
+
+interface SentSystemPrompt {
+	provider: string;
+	modelId: string;
+	text: string;
 }
 
 function retainedProviderMessageCount(event: SessionBeforeCompactEvent): number | undefined {
@@ -141,6 +169,25 @@ function notifyNativeFallback(ctx: ExtensionContext, signal: AbortSignal, reason
 }
 
 export function createCacheAwareCompaction(pi: ExtensionAPI): CacheAwareCompactionController {
+	// The system prompt of the agent's last provider request. Once a run ends,
+	// ctx.getSystemPrompt() returns pi's rebuilt base prompt, which lacks the
+	// run's `before_agent_start` changes and can gain sections (codemode
+	// namespaces) the run never sent. A summary request sent with it misses the
+	// cache from the system prompt on. Pi fires this hook only for the session's
+	// own agent, and during the run getSystemPrompt() is the prompt being sent.
+	let sentSystemPrompt: SentSystemPrompt | undefined;
+	pi.on("before_provider_request", (_event, ctx) => {
+		if (!ctx.model) return;
+		sentSystemPrompt = { provider: ctx.model.provider, modelId: ctx.model.id, text: ctx.getSystemPrompt() };
+	});
+	pi.on("session_start", () => {
+		sentSystemPrompt = undefined;
+	});
+	const systemPromptFor = (ctx: ExtensionContext, model: Model<any>): string =>
+		sentSystemPrompt?.provider === model.provider && sentSystemPrompt.modelId === model.id
+			? sentSystemPrompt.text
+			: ctx.getSystemPrompt();
+
 	return {
 		async compact(event, ctx) {
 			if (event.signal.aborted) return { cancel: true };
@@ -170,21 +217,15 @@ export function createCacheAwareCompaction(pi: ExtensionAPI): CacheAwareCompacti
 				}
 				const canonicalMessages = buildSessionContext(event.branchEntries).messages;
 				const messages = convertToLlm(safeProjectHistory(canonicalMessages));
-				const context: Context = {
-					systemPrompt: ctx.getSystemPrompt(),
-					messages: [
-						...messages,
-						{
-							role: "user",
-							content: [{
-								type: "text",
-								text: instructionText(event, retainedCount),
-							}],
-							timestamp: Date.now(),
-						},
-					],
-					tools: activeTools(pi),
+				const instruction = {
+					role: "user" as const,
+					content: [{
+						type: "text" as const,
+						text: instructionText(event, retainedCount),
+					}],
+					timestamp: Date.now(),
 				};
+				const context = requestContext(messages, instruction, () => systemPromptFor(ctx, model), pi);
 				const effectiveModel = auth.baseUrl ? { ...model, baseUrl: auth.baseUrl } : model;
 				const options: SimpleStreamOptions = {
 					maxTokens: summaryTokenLimit(event, model),
@@ -194,6 +235,9 @@ export function createCacheAwareCompaction(pi: ExtensionAPI): CacheAwareCompacti
 					env: auth.env,
 					sessionId: ctx.sessionManager.getSessionId(),
 				};
+				// Send the same cache markers as the agent's requests, so the
+				// summary reads the agent's entry on the tier it was written with.
+				if (mainAgentCacheRetention(model) === "long") options.cacheRetention = "long";
 				const thinkingLevel = ctx.thinkingLevel ?? pi.getThinkingLevel();
 				if (model.reasoning && thinkingLevel !== "off") options.reasoning = thinkingLevel;
 

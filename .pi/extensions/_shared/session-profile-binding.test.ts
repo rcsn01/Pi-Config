@@ -283,7 +283,7 @@ describe("Session profile binding", () => {
 		}
 		const { event, ctx } = lifecycle();
 
-		await byName.get("workflows-plan")!.start(event, ctx);
+		await byName.get("plan-mode")!.start(event, ctx);
 		await byName.get("config-profiles")!.start(event, ctx);
 
 		expect(actions).toEqual([

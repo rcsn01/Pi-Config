@@ -69,7 +69,7 @@
 			"pack": "excluded",
 			"defaultEnabled": false,
 			"requires": ["policy-permissions", "tools-subagents", "tools-worktree"],
-			"conflicts": ["workflows-goal"]
+			"conflicts": ["goal-mode"]
 		},
 		"integration-plane": {
 			"displayName": "Plane Integration",
@@ -101,6 +101,13 @@
 		},
 		"session-compaction": {
 			"displayName": "Session Compaction",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
+		"session-long-cache": {
+			"displayName": "One-Hour Cache for the Main Agent",
 			"pack": "core",
 			"defaultEnabled": true,
 			"requires": [],
@@ -267,6 +274,20 @@
 			"requires": [],
 			"conflicts": []
 		},
+		"ui-tool-groups": {
+			"displayName": "Collapsed Tool Rows",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
+		"ui-thinking-preview": {
+			"displayName": "Thinking Previews",
+			"pack": "core",
+			"defaultEnabled": true,
+			"requires": [],
+			"conflicts": []
+		},
 		"ui-sticky-prompt": {
 			"displayName": "Sticky Prompt Header",
 			"pack": "core",
@@ -288,19 +309,19 @@
 			"requires": ["tools-subagents"],
 			"conflicts": []
 		},
-		"workflows-goal": {
+		"goal-mode": {
 			"displayName": "Goal Mode",
 			"pack": "autonomy",
 			"defaultEnabled": false,
 			"requires": ["policy-permissions"],
-			"conflicts": ["integration-fleet", "workflows-plan"]
+			"conflicts": ["integration-fleet", "plan-mode"]
 		},
-		"workflows-plan": {
+		"plan-mode": {
 			"displayName": "Plan Mode",
 			"pack": "planning",
 			"defaultEnabled": false,
 			"requires": ["policy-permissions", "tools-ask-user"],
-			"conflicts": ["workflows-goal"]
+			"conflicts": ["goal-mode"]
 		},
 		"workflows-side-conversation": {
 			"displayName": "Side Conversation",

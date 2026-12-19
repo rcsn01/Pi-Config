@@ -9,7 +9,7 @@ import {
 import { describe, expect, it } from "vitest";
 import goalExtension from "./index.ts";
 
-describe("workflows-goal installed-host integration", () => {
+describe("goal-mode installed-host integration", () => {
 	it("starts one hidden continuation run after an ordinary run settles", async () => {
 		const cwd = process.cwd();
 		const sessionManager = SessionManager.inMemory(cwd);

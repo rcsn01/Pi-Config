@@ -1,14 +1,25 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createDashboardServer, type DashboardServer } from "../_shared/dashboard-server.ts";
 import { ANALYSIS_PAGE } from "./page.ts";
-import type { AnalysisRecord, AnalysisSummary } from "./runtime.ts";
+import type { AnalysisRecord, AnalysisSummary, AnalysisSummaryQuery } from "./runtime.ts";
 
 export type AnalysisServer = DashboardServer;
 
 interface AnalysisSource {
-	getSummary(): AnalysisSummary;
+	getSummary(query?: AnalysisSummaryQuery): AnalysisSummary;
 	getRecord(sequence: number): AnalysisRecord | undefined;
 	clear(): void;
+}
+
+/** `?since=<version>&epoch=<epoch>` asks for the records changed since a version. */
+function summaryQuery(url: URL): AnalysisSummaryQuery {
+	const integer = (name: string) => {
+		const value = url.searchParams.get(name);
+		return value !== null && /^\d+$/.test(value) ? Number(value) : undefined;
+	};
+	const since = integer("since");
+	const epoch = integer("epoch");
+	return since === undefined ? {} : { since, epoch };
 }
 
 export function createAnalysisServer(source: AnalysisSource): AnalysisServer {
@@ -17,7 +28,7 @@ export function createAnalysisServer(source: AnalysisSource): AnalysisServer {
 		serverName: "analysis",
 		handleApi(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
 			if (url.pathname === "/api/summary" && request.method === "GET") {
-				response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(source.getSummary()));
+				response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(source.getSummary(summaryQuery(url))));
 				return true;
 			}
 			const match = url.pathname.match(/^\/api\/records\/(\d+)$/);

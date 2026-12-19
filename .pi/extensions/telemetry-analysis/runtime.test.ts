@@ -57,7 +57,7 @@ describe("analysis runtime", () => {
 		runtime.observe({ type: "request", provider: "openai", api: "x", model: "x", payload: {} });
 		expect(originalNotify).not.toHaveBeenCalled();
 		expect(currentNotify).toHaveBeenCalledOnce();
-		expect(currentNotify).toHaveBeenCalledWith(expect.stringContaining("memory limit"));
+		expect(currentNotify).toHaveBeenCalledWith(expect.stringContaining("per-request limit"));
 	});
 
 	it("revokes state and closes the server at shutdown", async () => {

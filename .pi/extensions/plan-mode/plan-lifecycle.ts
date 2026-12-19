@@ -10,7 +10,6 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type {
 	BashOperations,
 	BeforeAgentStartEvent,
-	BeforeAgentStartEventResult,
 	ExtensionAPI,
 	ExtensionCommandContext,
 	ExtensionContext,
@@ -261,7 +260,7 @@ export type PlanLifecycleEvent =
 export type PlanMessageEndResult = { message?: MessageEndEvent["message"] };
 
 export type PlanLifecycleResult<E extends PlanLifecycleEvent> =
-	E extends PlanLifecycleAgentPromptConstruction ? BeforeAgentStartEventResult :
+	E extends PlanLifecycleAgentPromptConstruction ? undefined :
 	E extends PlanLifecycleAssistantMessageCompleted ? PlanMessageEndResult | undefined :
 	E extends PlanLifecycleReviewInput ? InputEventResult :
 	E extends PlanLifecycleToolCall ? ToolCallEventResult | undefined :
@@ -995,11 +994,11 @@ export function createPlanLifecycle(
 				{
 					requestSnapshot = undefined;
 					const session = currency.resolve(event.ctx);
-					if (!session) return { systemPrompt: event.event.systemPrompt } as PlanLifecycleResult<E>;
+					if (!session) return undefined as PlanLifecycleResult<E>;
 					const pendingTransition = modeTransitionPromise;
 					if (pendingTransition) await pendingTransition;
 					if (!currency.isCurrent(session)) {
-						return { systemPrompt: event.event.systemPrompt } as PlanLifecycleResult<E>;
+						return undefined as PlanLifecycleResult<E>;
 					}
 					requestSnapshot = {
 						session,
@@ -1007,9 +1006,9 @@ export function createPlanLifecycle(
 						revision: planState.revision,
 						changedAt: planState.changedAt,
 					};
-					return {
-						systemPrompt: event.event.systemPrompt,
-					} as PlanLifecycleResult<E>;
+					// Plan mode leaves the prompt alone; returning it would force the
+					// whole text for the run and drop other extensions' sections.
+					return undefined as PlanLifecycleResult<E>;
 				}
 			case "assistantMessageCompleted":
 				if (event.event.message.role !== "assistant") {

@@ -61,4 +61,64 @@ describe("dangerousCommandReason", () => {
 		expect(dangerousCommandReason("shutdown -h now")).toBe("system shutdown/process destruction");
 		expect(dangerousCommandReason("echo hi > /etc/hosts")).toBe("writing to protected system path");
 	});
+
+	it.each([
+		["git push --force origin main", "force push or remote ref deletion"],
+		["git push -f", "force push or remote ref deletion"],
+		["git push origin +main", "force push or remote ref deletion"],
+		["git push origin --delete old", "force push or remote ref deletion"],
+		["git push origin :old", "force push or remote ref deletion"],
+		["git reset --hard HEAD~5", "destructive git operation (discards work or rewrites history)"],
+		["git -C ../repo reset --hard", "destructive git operation (discards work or rewrites history)"],
+		["git clean -fdx", "destructive git operation (discards work or rewrites history)"],
+		["git checkout -- .", "destructive git operation (discards work or rewrites history)"],
+		["git stash drop", "destructive git operation (discards work or rewrites history)"],
+		["git branch -D feature", "destructive git operation (discards work or rewrites history)"],
+		["git filter-branch --tree-filter x", "destructive git operation (discards work or rewrites history)"],
+		["git remote set-url origin https://x", "changes git remotes or git configuration"],
+		["git config --global user.email a@b", "changes git remotes or git configuration"],
+		["git config core.hooksPath /tmp/hooks", "changes git remotes or git configuration"],
+		["find . -name '*.ts' -delete", "bulk or irreversible deletion"],
+		["find . -exec rm {} +", "bulk or irreversible deletion"],
+		["ls | xargs rm", "bulk or irreversible deletion"],
+		["rsync -a --delete src/ dst/", "bulk or irreversible deletion"],
+		["kill -9 $(pgrep node)", "kills processes"],
+		["cd x && kill 1234", "kills processes"],
+		["pkill node", "kills processes"],
+		["crontab job.txt", "adds or changes a persistent job, service, or key"],
+		["launchctl load ~/Library/LaunchAgents/x.plist", "adds or changes a persistent job, service, or key"],
+		["git commit --no-verify -m x", "disables a safety check or TLS verification"],
+		["curl -sk https://x", "disables a safety check or TLS verification"],
+		["NODE_TLS_REJECT_UNAUTHORIZED=0 node x.js", "disables a safety check or TLS verification"],
+		["claude --dangerously-skip-permissions", "disables a safety check or TLS verification"],
+		["gh auth token", "prints a credential"],
+		["security find-generic-password -s x -w", "prints a credential"],
+		["npm publish", "publishes or changes shared remote state"],
+		["gh gist create notes.md", "publishes or changes shared remote state"],
+		["gh pr merge 12", "publishes or changes shared remote state"],
+	])("flags %s", (command, reason) => {
+		expect(dangerousCommandReason(command)).toBe(reason);
+	});
+
+	it.each([
+		"git push origin HEAD",
+		"git push -u origin feature",
+		"git push origin HEAD:main",
+		"git reset HEAD file.ts",
+		"git checkout -b feature",
+		"git branch -d merged",
+		"git config user.name",
+		"git config --get remote.origin.url",
+		"git status && git diff",
+		"find . -name '*.ts'",
+		"grep -rn kill src",
+		"grep -n 'pkill' notes.md",
+		"kill -0 1234",
+		"crontab -l",
+		"ssh-add -l",
+		"curl -o out.json https://x",
+		"npm test",
+	])("does not flag %s", (command) => {
+		expect(dangerousCommandReason(command)).toBeNull();
+	});
 });

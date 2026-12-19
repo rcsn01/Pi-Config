@@ -6,11 +6,10 @@
 
 Add the provider extension ID to the consumer's direct `requires` array in `.pi/extensions/catalog.json`. Declare the direct edge even if another requirement also depends on that provider. The catalog parser rejects unknown IDs, self-references, duplicate relationships, and requirement cycles.
 
-Run the focused checks from `.pi`:
+Run the focused check from `.pi`:
 
 ```sh
 pnpm exec vitest run extensions/config-feature-flag
-pnpm test:features
 ```
 
 The source audit reads production `.ts`, `.tsx`, `.js`, `.mjs`, and `.cjs` files under extensions that have an `index.ts`. It recognizes:

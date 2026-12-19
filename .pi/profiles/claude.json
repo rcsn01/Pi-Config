@@ -5,13 +5,13 @@
         "provider": "anthropic",
         "modelId": "claude-opus-5-5",
         "thinkingLevel": "high",
-        "contextWindow": 500000
+        "contextWindow": 1000000
       },
       "plan": {
         "provider": "anthropic",
         "modelId": "claude-opus-5-5",
         "thinkingLevel": "xhigh",
-        "contextWindow": 250000
+        "contextWindow": 1000000
       }
     }
   },
@@ -23,7 +23,7 @@
     "maxConcurrency": 4,
     "defaultModel": "anthropic/claude-opus-5-5",
     "agentModels": {},
-    "defaultThinkingLevel": "low",
+    "defaultThinkingLevel": "medium",
     "agentThinkingLevels": {},
     "defaultContextWindow": 256000,
     "agentContextWindows": {
@@ -36,8 +36,8 @@
   },
   "advisor": {
     "enabled": false,
-    "model": "openai-codex/gpt-6-astra",
-    "thinkingLevel": "low",
+    "model": "anthropic/claude-fable-5-2",
+    "thinkingLevel": "medium",
     "maxTokens": 32768
   },
   "guardian": {

@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { declareStatus } from "../_shared/status-registry.ts";
+import { setMainAgentLongCache } from "../_shared/prompt-cache.ts";
 import footerExtension from "./index.ts";
 
-declareStatus({ id: "profile", style: "muted", order: 10 });
-declareStatus({ id: "approval-mode", style: "muted", order: 20 });
+declareStatus({ id: "profile", style: "muted", order: 10, placement: "stats" });
+declareStatus({ id: "approval-mode", style: "muted", order: 20, placement: "stats" });
 declareStatus({ id: "plan", style: "accent", order: 30 });
 declareStatus({ id: "plan-pending", style: "accent", order: 40 });
 declareStatus({ id: "plan-runtime", style: "warning", order: 50 });
@@ -13,7 +14,18 @@ declareStatus({ id: "side-mode", style: "accent", order: 70 });
 declareStatus({ id: "advisor", style: "muted", order: 80, placement: "right" });
 declareStatus({ id: "cache-effort", style: "muted", order: 90 });
 
-function renderFooter(statuses: ReadonlyMap<string, string>, width: number, theme: any = { fg: (_color: string, text: string) => text }): string[] {
+interface FooterOptions {
+	entries?: unknown[];
+	model?: Record<string, unknown>;
+	contextPercent?: number;
+}
+
+function renderFooter(
+	statuses: ReadonlyMap<string, string>,
+	width: number,
+	theme: any = { fg: (_color: string, text: string) => text },
+	options: FooterOptions = {},
+): string[] {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 	const setFooter = vi.fn();
 	const pi = {
@@ -23,12 +35,16 @@ function renderFooter(statuses: ReadonlyMap<string, string>, width: number, them
 	const ctx = {
 		ui: { setFooter },
 		sessionManager: {
-			getEntries: () => [],
+			getEntries: () => options.entries ?? [],
 			getCwd: () => "/workspace",
 			getSessionName: () => undefined,
 		},
-		getContextUsage: () => ({ tokens: 0, contextWindow: 1000, percent: 0 }),
-		model: { id: "executor", provider: "test", contextWindow: 1000, reasoning: false },
+		getContextUsage: () => ({
+			tokens: (options.contextPercent ?? 0) * 10,
+			contextWindow: 1000,
+			percent: options.contextPercent ?? 0,
+		}),
+		model: options.model ?? { id: "executor", provider: "test", contextWindow: 1000, reasoning: false },
 	};
 
 	footerExtension(pi as any);
@@ -44,19 +60,48 @@ function renderFooter(statuses: ReadonlyMap<string, string>, width: number, them
 		getExtensionStatuses: () => statuses,
 		getAvailableProviderCount: () => 1,
 	};
-	return factory({}, theme, footerData).render(width);
+	const footer = factory({ requestRender: () => {} }, theme, footerData);
+	try {
+		return footer.render(width);
+	} finally {
+		footer.dispose();
+	}
 }
 
 describe("status footer", () => {
 	it("orders extension statuses and uses one separator between them", () => {
-		const statusLine = renderFooter(new Map([
+		const lines = renderFooter(new Map([
 			["plan", "plan"],
 			["other", "other"],
 			["approval-mode", "auto-review"],
 			["profile", "openai"],
-		]), 80)[2] ?? "";
+		]), 80);
 
-		expect(statusLine).toBe("openai | auto-review | plan | other");
+		expect(lines[1]?.endsWith("  openai | auto-review")).toBe(true);
+		expect(lines[2]).toBe("plan | other");
+	});
+
+	it("puts the model on the first row and profile and approval mode on the stats row", () => {
+		const lines = renderFooter(new Map([
+			["approval-mode", "auto-review"],
+			["profile", "claude"],
+		]), 60);
+
+		expect(lines[0]).toBe("/workspace" + " ".repeat(60 - 10 - 8) + "executor");
+		expect(lines[1]).toMatch(/^0\.0%\/1\.0k ░{10} +claude \| auto-review$/);
+		expect(visibleWidth(lines[1] ?? "")).toBe(60);
+		expect(lines).toHaveLength(2);
+	});
+
+	it("keeps the model and context stats whole on narrow terminals", () => {
+		const lines = renderFooter(new Map([
+			["approval-mode", "auto-review"],
+			["profile", "claude"],
+		]), 24);
+
+		expect(lines[0]?.endsWith("executor")).toBe(true);
+		expect(lines[1]?.startsWith("0.0%/1.0k ░░░░░░░░░░")).toBe(true);
+		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(24);
 	});
 
 	it("orders plan-runtime, workflow, and side-mode explicitly", () => {
@@ -108,12 +153,12 @@ describe("status footer", () => {
 	});
 
 	it("right-aligns the advisor status after other extension statuses", () => {
-		const left = "openai · auto-review";
+		const left = "plan";
 		const advisor = "advisor(o/gpt-5.6-sol)";
 		const width = 80;
 		const lines = renderFooter(new Map([
 			["advisor", advisor],
-			["approval-mode", left],
+			["plan", left],
 		]), width);
 
 		const statusLine = lines[2] ?? "";
@@ -131,9 +176,9 @@ describe("status footer", () => {
 	});
 
 	it("keeps non-advisor statuses left-aligned", () => {
-		const statusLine = renderFooter(new Map([["approval-mode", "openai · auto-review"]]), 80)[2] ?? "";
+		const statusLine = renderFooter(new Map([["plan", "plan · sandbox"]]), 80)[2] ?? "";
 
-		expect(statusLine).toBe("openai · auto-review");
+		expect(statusLine).toBe("plan · sandbox");
 	});
 
 	it("measures styled advisor text by visible width", () => {
@@ -150,9 +195,98 @@ describe("status footer", () => {
 		const width = 12;
 		const statusLine = renderFooter(new Map([
 			["advisor", "advisor(o/gpt-5.6-sol)"],
-			["approval-mode", "auto-review"],
+			["plan", "plan"],
 		]), width)[2] ?? "";
 
 		expect(visibleWidth(statusLine)).toBeLessThanOrEqual(width);
+	});
+});
+
+describe("stats line", () => {
+	const model = {
+		id: "claude",
+		provider: "anthropic",
+		api: "anthropic-messages",
+		contextWindow: 1000,
+		reasoning: false,
+		promptCache: { short: 300, long: 3600 },
+	};
+	const now = Date.UTC(2026, 0, 1, 12, 0, 0);
+
+	function assistant(timestamp: number, usage: Record<string, number>, overrides: Record<string, unknown> = {}) {
+		return {
+			type: "message",
+			id: `a${timestamp}`,
+			timestamp: new Date(timestamp).toISOString(),
+			message: { role: "assistant", provider: "anthropic", model: "claude", timestamp, usage, ...overrides },
+		};
+	}
+
+	function statsLine(options: FooterOptions): string {
+		vi.useFakeTimers();
+		vi.setSystemTime(now);
+		try {
+			return (renderFooter(new Map(), 80, undefined, { model, ...options })[1] ?? "").trimEnd();
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+
+	it("shows context usage with a fill bar and no token or cost totals", () => {
+		const line = statsLine({
+			contextPercent: 42,
+			entries: [assistant(now - 1000, { input: 5, output: 9, cacheRead: 0, cacheWrite: 0 })],
+		});
+
+		expect(line).toBe("42.0%/1.0k ████░░░░░░");
+	});
+
+	it("counts down from the latest cached request of the current model", () => {
+		const line = statsLine({
+			entries: [
+				assistant(now - 200_000, { cacheRead: 0, cacheWrite: 100 }),
+				assistant(now - 28_000, { cacheRead: 100, cacheWrite: 10 }),
+				assistant(now - 1000, { cacheRead: 100 }, { model: "other" }),
+			],
+		});
+
+		expect(line).toContain("░░░░░░░░░░ cache 4:32");
+	});
+
+	it("counts cache-warming refreshes as cache touches", () => {
+		const line = statsLine({
+			entries: [
+				assistant(now - 290_000, { cacheWrite: 100 }),
+				{
+					type: "usage",
+					id: "w",
+					timestamp: new Date(now - 10_000).toISOString(),
+					kind: "cache_warm",
+					provider: "anthropic",
+					model: "claude",
+					usage: { cacheRead: 100 },
+				},
+			],
+		});
+
+		expect(line).toContain("cache 4:50");
+	});
+
+	it("counts down from an hour when session-long-cache upgrades the model", () => {
+		setMainAgentLongCache(true);
+		try {
+			expect(statsLine({ entries: [assistant(now - 600_000, { cacheRead: 100, cacheWrite: 10, cacheWrite1h: 10 })] }))
+				.toContain("cache 50:00");
+			// The last write before the extension loaded was a 5-minute one.
+			expect(statsLine({ entries: [assistant(now - 600_000, { cacheRead: 100, cacheWrite: 10, cacheWrite1h: 0 })] }))
+				.toContain("cache expired");
+		} finally {
+			setMainAgentLongCache(false);
+		}
+	});
+
+	it("reports an expired cache and omits the timer when nothing was cached", () => {
+		expect(statsLine({ entries: [assistant(now - 301_000, { cacheWrite: 100 })] })).toContain("cache expired");
+		expect(statsLine({ entries: [assistant(now - 1000, { input: 100 })] })).not.toContain("cache");
 	});
 });

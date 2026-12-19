@@ -11,16 +11,12 @@
  *   /worktree list                    - List repo worktrees
  *   /worktree remove <branch-id>      - Remove a managed worktree
  *
- * Tools:
- *   worktree_create
- *   worktree_list
- *   worktree_remove
+ * No model-facing tools: the agent runs `git worktree` through bash.
  */
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 const WORKTREE_DIR = path.join(".pi", "worktrees");
 const DEFAULT_BRANCH_PREFIX = "fleet";
@@ -36,24 +32,6 @@ interface ManagedWorktree {
 	managed: boolean;
 	branchId?: string;
 }
-
-const CreateParams = Type.Object({
-	branch_id: Type.String({
-		description: "Safe branch/worktree id. Used as .pi/worktrees/<branch_id> and fleet/<branch_id>.",
-	}),
-	branch_prefix: Type.Optional(Type.String({
-		description: "Optional branch namespace prefix; default: fleet. Final branch is <prefix>/<branch_id>.",
-	})),
-	base_ref: Type.Optional(Type.String({
-		description: "Optional git ref to branch from; default: current HEAD.",
-	})),
-});
-
-const ListParams = Type.Object({});
-
-const RemoveParams = Type.Object({
-	branch_id: Type.String({ description: "Managed worktree id under .pi/worktrees/<branch_id>." }),
-});
 
 function trimAtPrefix(value: string): string {
 	return value.startsWith("@") ? value.slice(1) : value;
@@ -141,7 +119,7 @@ function managedPath(root: string, branchId: string): string {
 	return path.join(managedBase(root), branchId);
 }
 
-async function createManagedWorktree(
+export async function createManagedWorktree(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	params: { branch_id: string; branch_prefix?: string; base_ref?: string },
@@ -221,13 +199,13 @@ function parseWorktreePorcelain(stdout: string, root: string): ManagedWorktree[]
 	return entries;
 }
 
-async function listWorktrees(pi: ExtensionAPI, ctx: ExtensionContext): Promise<ManagedWorktree[]> {
+export async function listWorktrees(pi: ExtensionAPI, ctx: ExtensionContext): Promise<ManagedWorktree[]> {
 	const root = await repoRoot(pi, ctx.cwd);
 	const result = await runGit(pi, root, ["worktree", "list", "--porcelain"]);
 	return parseWorktreePorcelain(result.stdout, root);
 }
 
-function formatWorktrees(worktrees: ManagedWorktree[]): string {
+export function formatWorktrees(worktrees: ManagedWorktree[]): string {
 	if (worktrees.length === 0) return "No git worktrees found.";
 	return worktrees.map((wt) => {
 		const tags = [wt.managed ? "managed" : "external", wt.detached ? "detached" : undefined, wt.bare ? "bare" : undefined]
@@ -243,7 +221,7 @@ function formatWorktrees(worktrees: ManagedWorktree[]): string {
 	}).join("\n\n");
 }
 
-async function removeManagedWorktree(
+export async function removeManagedWorktree(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	params: { branch_id: string },
@@ -283,57 +261,6 @@ function helpText(): string {
 }
 
 export default function (pi: ExtensionAPI) {
-	pi.registerTool({
-		name: "worktree_create",
-		label: "Create Worktree",
-		description: "Create an isolated git worktree under .pi/worktrees/<branch_id> with a new branch based on current HEAD.",
-		promptSnippet: "Create worktree",
-		parameters: CreateParams,
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			try {
-				const result = await createManagedWorktree(pi, ctx, params);
-				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: result };
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				return { content: [{ type: "text", text: `Error: ${message}` }], details: { error: message } };
-			}
-		},
-	});
-
-	pi.registerTool({
-		name: "worktree_list",
-		label: "List Worktrees",
-		description: "List git worktrees and identify those managed under .pi/worktrees/.",
-		promptSnippet: "List worktrees",
-		parameters: ListParams,
-		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-			try {
-				const result = await listWorktrees(pi, ctx);
-				return { content: [{ type: "text", text: formatWorktrees(result) }], details: { worktrees: result } };
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				return { content: [{ type: "text", text: `Error: ${message}` }], details: { error: message } };
-			}
-		},
-	});
-
-	pi.registerTool({
-		name: "worktree_remove",
-		label: "Remove Worktree",
-		description: "Remove a managed git worktree under .pi/worktrees/<branch_id>. Does not delete the branch.",
-		promptSnippet: "Remove worktree",
-		parameters: RemoveParams,
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			try {
-				const result = await removeManagedWorktree(pi, ctx, params);
-				return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: result };
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				return { content: [{ type: "text", text: `Error: ${message}` }], details: { error: message } };
-			}
-		},
-	});
-
 	pi.registerCommand("worktree", {
 		description: "Manage isolated git worktrees under .pi/worktrees/",
 		handler: async (args, ctx) => {

@@ -42,7 +42,7 @@ export const COMPACTION_STATE_EVENT = "session-compaction:state";
 
 export type CompactionStateEvent = {
 	inProgress: boolean;
-	source: "turn_end" | "before_agent_start";
+	source: "turn_end" | "before_agent_start" | "cache_expiry";
 	resumesRun: boolean;
 	succeeded?: boolean;
 	error?: string;
@@ -55,7 +55,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function isCompactionStateEvent(value: unknown): value is CompactionStateEvent {
 	if (!isRecord(value)) return false;
 	if (typeof value.inProgress !== "boolean") return false;
-	if (value.source !== "turn_end" && value.source !== "before_agent_start") return false;
+	if (value.source !== "turn_end" && value.source !== "before_agent_start" && value.source !== "cache_expiry") return false;
 	if (typeof value.resumesRun !== "boolean") return false;
 	if (Object.prototype.hasOwnProperty.call(value, "succeeded") && typeof value.succeeded !== "boolean") return false;
 	if (Object.prototype.hasOwnProperty.call(value, "error") && typeof value.error !== "string") return false;
@@ -98,7 +98,7 @@ export type GoalLifecycleEvent =
 	| { type: "sessionStarted"; branch: readonly unknown[]; host: GoalLifecycleHost }
 	| { type: "branchChanged"; branch: readonly unknown[]; host: GoalLifecycleHost }
 	| { type: "sessionStopping"; host: GoalLifecycleHost }
-	| { type: "agentPromptConstruction"; systemPrompt: string; host: GoalLifecycleHost }
+	| { type: "agentPromptConstruction"; host: GoalLifecycleHost }
 	| { type: "messageStarted"; role?: string; customType?: string; goalId?: string; host: GoalLifecycleHost }
 	| { type: "turnEnded"; observation: GoalTurnObservation; host: GoalLifecycleHost }
 	| { type: "agentSettled"; host: GoalLifecycleHost }
@@ -108,7 +108,7 @@ export type GoalLifecycleEvent =
 
 export type GoalLifecycleResult<E extends GoalLifecycleEvent> =
 	E extends { type: "agentPromptConstruction" }
-		? { systemPrompt?: string } | undefined
+		? string | undefined
 		: E extends { type: "toolRequested" }
 			? GoalToolOutcome
 			: void;
@@ -355,8 +355,7 @@ export function createGoalLifecycle(dependencies: GoalLifecycleDependencies = {}
 
 		switch (event.type) {
 			case "agentPromptConstruction": {
-				const addendum = goalPromptAddendum(goal);
-				return (addendum ? { systemPrompt: `${event.systemPrompt}\n\n${addendum}` } : undefined) as GoalLifecycleResult<E>;
+				return (goalPromptAddendum(goal) ?? undefined) as GoalLifecycleResult<E>;
 			}
 			case "messageStarted":
 				if (event.role === "custom" && event.customType === GOAL_CONTINUATION_CUSTOM_TYPE &&

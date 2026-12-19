@@ -20,11 +20,17 @@ change through profiles or plan-mode swaps like `bash` → `plan_bash`.
 `before_agent_start` runs each turn with `event.systemPromptOptions`, the
 same structured data pi used to build the prompt. When a custom prompt is
 present, the extension re-renders the guidelines from those options
-(mirroring pi's stock rendering byte for byte) and inserts them before the
-trailing `<cwd>` section. The native `<rules>` tag is wrapped in
-`<tool_guidelines>` sentinels. The chain resets to the base prompt every turn, so nothing
-accumulates; the sentinels make the insert idempotent if the handler ever
-runs twice.
+(mirroring pi's stock rendering byte for byte) and stores them as the
+`tool_guidelines` prompt section, which pi renders as
+`<tool_guidelines>\n<rules>…</rules>\n</tool_guidelines>` after `<cwd>`.
+Without a custom prompt the section is removed, since pi renders its own rules.
+
+The extension never returns `systemPrompt`. A returned prompt forces the whole
+text for the run: pi drops the sections other extensions add (codemode's tool
+listing, for one) and the provider sees a new prompt prefix whenever it
+changes. `goal-mode` (`goal` section), `tools-todo` (`todos` section), and
+`plan-mode` follow the same rule; `runtime-sections.host.test.ts` checks them
+together against the installed pi.
 
 `/system-prompt` writes the fully composed prompt (after all extensions) to a
 temp file for inspection.

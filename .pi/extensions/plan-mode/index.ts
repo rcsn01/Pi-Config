@@ -34,7 +34,7 @@ function registerPlanModeExtension(pi: ExtensionAPI, dependencies: PlanModeDepen
 	const profileInitialization = registerSessionProfileBinding(
 		{ settingsPath },
 		{
-			name: "workflows-plan",
+			name: "plan-mode",
 			initialize: (binding, _event, ctx) => lifecycle.dispatch({ type: "sessionStarted", binding, ctx }),
 			dispose: (binding, ctx) => lifecycle.dispatch({ type: "sessionStopping", binding, ctx }),
 		},

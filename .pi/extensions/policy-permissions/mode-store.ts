@@ -20,7 +20,8 @@ export interface ModePersistenceOptions {
 	projectTrusted?: boolean;
 }
 
-export const DEFAULT_MODE_STATE: ModeState = { mode: "default", setAt: Date.now() };
+/** Mode for projects that declare none, untrusted projects, and failed loads. */
+export const DEFAULT_MODE_STATE: ModeState = { mode: "auto-review", setAt: Date.now() };
 
 function parseModeState(raw: unknown): ModeState | null {
 	if (!isRecord(raw) || !isApprovalMode(raw.mode)) return null;

@@ -1,5 +1,8 @@
 import type { Todo } from "./todo-state.ts";
 
+/** Prompt section holding the unfinished todos. */
+export const TODO_PROMPT_SECTION = "todos";
+
 export function buildActiveTodoPrompt(todos: readonly Todo[]): string {
 	const lines = todos
 		.filter((todo) => todo.status === "pending" || todo.status === "in_progress")

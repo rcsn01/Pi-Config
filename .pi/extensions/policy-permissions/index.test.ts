@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getStatusRegistry } from "../_shared/status-registry.ts";
+import { getProfileModelSlotRegistry } from "../_shared/profile-model-slots.ts";
 import safetyPermissions, { createSafetyPermissionsExtension } from "./index.ts";
 import { saveModeToFile } from "./mode-store.ts";
 import type { ApprovalMode } from "./mode-registry.ts";
@@ -122,11 +123,22 @@ function seedMode(harness: ReturnType<typeof createHarness>, mode: ApprovalMode)
 }
 
 describe("safety permission status", () => {
+	it("declares the Guardian Profile model slot", () => {
+		createHarness();
+		const slot = getProfileModelSlotRegistry().slots().find((entry) => entry.id === "guardian")!;
+		expect(slot.label).toBe("Guardian");
+		expect(slot.describe({})).toBe("not set");
+		expect(slot.describe({
+			guardian: { provider: "anthropic", modelId: "claude-sonnet-5-5", thinkingLevel: "high", contextWindow: 250000 },
+		})).toBe("anthropic/claude-sonnet-5-5 · high · 250K");
+	});
+
 	it("declares the approval-mode status", () => {
 		expect(getStatusRegistry().declarations()).toContainEqual({
 			id: "approval-mode",
 			style: "muted",
 			order: 20,
+			placement: "stats",
 		});
 	});
 
@@ -145,7 +157,7 @@ describe("safety permission status", () => {
 		const harness = createHarness();
 		await harness.handlers.get("session_start")?.({ reason: "startup" }, harness.ctx);
 
-		expect(harness.setStatus).toHaveBeenCalledWith("approval-mode", "default");
+		expect(harness.setStatus).toHaveBeenCalledWith("approval-mode", "auto-review");
 		expect(harness.setStatus).not.toHaveBeenCalledWith("approval-mode", expect.stringContaining(" · "));
 		expect(harness.setStatus).not.toHaveBeenCalledWith("profile", expect.anything());
 	});
@@ -230,6 +242,7 @@ describe("permission marker context", () => {
 describe("permission enforcement adapter", () => {
 	it("issues and consumes one canonical one-shot approval through /approve", async () => {
 		const harness = createHarness();
+		seedMode(harness, "default");
 		await harness.handlers.get("session_start")?.({ reason: "startup" }, harness.ctx);
 		const toolCall = harness.handlers.get("tool_call")!;
 
@@ -620,9 +633,9 @@ describe("auto-review verdict wiring", () => {
 		["classified denial", "risk: high | auth: low | push was not authorized", "risk: high | auth: low | push was not authorized"],
 		["classified approval", "risk: high | auth: high | release requested", "risk: high | auth: high | release requested"],
 		["empty response", "Guardian returned no response; blocked for safety.", "Guardian classification unavailable. Risk and authorization were not assessed."],
-	])("shows %s without expanding", (_case, reason, detail) => {
+	])("shows %s on one line when closed and in full when open", (_case, reason, detail) => {
 		const renderer = createHarness().renderers.get("auto-review-verdict")!;
-		const entry = { data: { allowed: _case === "classified approval", title: "Command Review", reason } };
+		const entry = { id: `verdict-${_case}`, data: { allowed: _case === "classified approval", title: "Command Review", reason } };
 		const theme = {
 			fg: (_color: string, text: string) => text,
 			bg: (_color: string, text: string) => text,
@@ -631,10 +644,12 @@ describe("auto-review verdict wiring", () => {
 			strikethrough: (text: string) => text,
 			underline: (text: string) => text,
 		};
-		const output = renderer(entry, { expanded: false }, theme).render(160).join("\n");
-		expect(output).toContain(reason);
-		expect(output).toContain(detail);
-		expect(output).not.toContain("expand to view");
+		const closed = renderer(entry, { expanded: false }, theme).render(160).filter((line: string) => line.trim());
+		expect(closed).toHaveLength(1);
+		expect(closed[0]).toContain(`Auto review - ${reason}`);
+		const open = renderer(entry, { expanded: true }, theme).render(160).join("\n");
+		expect(open).toContain(reason);
+		expect(open).toContain(detail);
 	});
 
 	it("renders triggers on the verdict entry", () => {
