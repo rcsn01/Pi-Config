@@ -3,13 +3,13 @@
     "profiles": {
       "normal": {
         "provider": "openai",
-        "modelId": "gpt-6.1-sol",
-        "thinkingLevel": "medium",
+        "modelId": "gpt-6.2-sol",
+        "thinkingLevel": "high",
         "contextWindow": 272000
       },
       "plan": {
         "provider": "openai",
-        "modelId": "gpt-6.1-sol",
+        "modelId": "gpt-6.2-sol",
         "thinkingLevel": "high",
         "contextWindow": 272000
       }
