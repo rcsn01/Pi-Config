@@ -17,8 +17,8 @@ export const ANALYSIS_PAGE_STYLES = String.raw`
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
-button, input, select { font: inherit; }
-button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, tr:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, input { font: inherit; }
+button:focus-visible, input:focus-visible, summary:focus-visible, tr:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hidden { display: none !important; }
 .app { display: flex; flex-direction: column; height: 100vh; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
@@ -26,6 +26,10 @@ h1 { font-size: 16px; margin: 0; }
 .status { color: var(--muted); font-size: 12px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); margin-right: 6px; vertical-align: middle; }
 .dot.stale { background: var(--warn); }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 auto 0 12px; }
+.tab { background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.tab:hover { background: var(--hover); }
+.tab.dash-tab-selected { background: var(--sel); color: var(--text); border-color: var(--accent); }
 .tiles { display: flex; gap: 18px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .tile .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .tile .value { font-size: 16px; font-weight: 600; }
@@ -33,7 +37,6 @@ h1 { font-size: 16px; margin: 0; }
 .split { flex: 1; display: grid; grid-template-columns: minmax(380px, 44%) 1fr; min-height: 0; }
 .left { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .controls { display: flex; gap: 12px; align-items: center; padding: 8px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.controls select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 12px; }
 .controls #clear { margin-left: auto; }
 .notice { padding: 6px 12px; color: var(--warn); font-size: 12px; border-bottom: 1px solid var(--border); }
 .list { overflow: auto; flex: 1; }

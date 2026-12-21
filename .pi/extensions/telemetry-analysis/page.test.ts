@@ -73,7 +73,6 @@ async function load(respond: (path: string) => unknown): Promise<Harness> {
 	const { window, document } = parseHTML(ANALYSIS_PAGE);
 	// linkedom does not reflect these from the markup; a browser starts with them.
 	(document.getElementById("follow") as HTMLInputElement).checked = true;
-	Object.defineProperty(document.getElementById("filter"), "value", { value: "all", writable: true });
 	let interval = () => {};
 	let handler = respond;
 	const paths: string[] = [];
@@ -166,9 +165,12 @@ describe("analysis page", () => {
 		expect(system.textContent).toContain("cache breakpoint");
 		expect(system.textContent).toContain("Rules.");
 
-		const filter = document.getElementById("filter") as HTMLSelectElement;
-		filter.value = "main";
-		filter.dispatchEvent(new (filter.ownerDocument.defaultView as any).Event("change"));
+		expect(texts(document, "#sources [role=tab]")).toEqual([
+			"All (3)", "Main (2)", "Subagents (1)", "Advisor (0)", "Guardian (0)", "Compaction (0)",
+		]);
+		expect(document.querySelector("#sources [aria-selected=true]")?.id).toBe("tab-all");
+		document.getElementById("tab-main")!.click();
+		expect(document.querySelector("#sources [aria-selected=true]")?.id).toBe("tab-main");
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(Array.from(document.querySelectorAll("#rows tr"), (row) => row.getAttribute("data-sequence"))).toEqual(["2", "1"]);
 		expect(document.querySelector("#detail h2")?.textContent).toBe("Request #2 · opus-5-5");
@@ -177,6 +179,12 @@ describe("analysis page", () => {
 		(document.querySelector('#rows tr[data-sequence="1"]') as HTMLElement).click();
 		expect((document.getElementById("follow") as HTMLInputElement).checked).toBe(false);
 		expect(document.querySelector("#rows tr.selected")?.getAttribute("data-sequence")).toBe("1");
+
+		document.getElementById("tab-advisor")!.click();
+		expect(document.querySelectorAll("#rows tr")).toHaveLength(0);
+		expect(document.getElementById("empty")?.textContent).toBe("No requests from this source.");
+		expect(document.querySelector("#detail .placeholder")?.textContent).toContain("Select a request");
+		expect(document.getElementById("t-count")?.textContent).toBe("3");
 	});
 
 	it("polls only for changes, drops evicted rows, and keeps open parts when a request updates", async () => {

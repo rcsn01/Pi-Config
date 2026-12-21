@@ -18,6 +18,7 @@ export const ANALYSIS_PAGE = String.raw`<!doctype html>
 				<h1>Pi requests</h1>
 				<div class="status" role="status" aria-live="polite"><span id="dot" class="dot stale"></span><span id="status">Connecting…</span></div>
 			</div>
+			<div id="sources" class="tabs" role="tablist"></div>
 			<div class="tiles" aria-label="Session totals">
 				<div class="tile"><div class="label">Requests</div><div class="value" id="t-count">0</div></div>
 				<div class="tile"><div class="label">Input</div><div class="value" id="t-in">0</div></div>
@@ -29,17 +30,9 @@ export const ANALYSIS_PAGE = String.raw`<!doctype html>
 			</div>
 		</header>
 		<div id="error" class="alert hidden" role="alert"></div>
-		<div class="split">
+		<div class="split" id="panel" role="tabpanel" aria-labelledby="tab-all">
 			<section class="left" aria-label="Captured requests">
 				<div class="controls">
-					<label>Show <select id="filter">
-						<option value="all">all</option>
-						<option value="main">main agent</option>
-						<option value="subagent">subagents</option>
-						<option value="advisor">advisor</option>
-						<option value="guardian">guardian</option>
-						<option value="compaction">compaction</option>
-					</select></label>
 					<label><input type="checkbox" id="follow" checked> follow latest</label>
 					<span id="shown"></span>
 					<button id="clear" class="jump" type="button">Clear</button>
@@ -53,7 +46,7 @@ export const ANALYSIS_PAGE = String.raw`<!doctype html>
 						</tr></thead>
 						<tbody id="rows"></tbody>
 					</table>
-					<div id="empty" class="empty">No requests yet. Send a prompt in pi.</div>
+					<div id="empty" class="empty"></div>
 				</div>
 			</section>
 			<section class="right" id="detail" aria-live="polite">

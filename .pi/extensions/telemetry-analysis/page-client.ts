@@ -23,7 +23,6 @@ let firstRender = true;
 const seen = new Set();
 
 const $ = (id) => document.getElementById(id);
-const filter = $('filter');
 const follow = $('follow');
 const el = dashElement;
 const fmt = (value) => fmtNumber.format(value || 0);
@@ -100,12 +99,39 @@ function updateStatus() {
 	$('dot').className = 'dot' + (lastPollAt && activatedAt && Date.now() - lastPollAt < STALE_MS ? '' : ' stale');
 }
 
+// ---- source tabs ----
+
+let activeSource = 'all';
+function inSource(record, source) { return source === 'all' || channelOf(record) === source; }
+
+const sourceTabs = dashCreateTablist({
+	host: $('sources'),
+	tabs: [
+		{ key: 'all', label: 'All' },
+		{ key: 'main', label: 'Main' },
+		{ key: 'subagent', label: 'Subagents' },
+		{ key: 'advisor', label: 'Advisor' },
+		{ key: 'guardian', label: 'Guardian' },
+		{ key: 'compaction', label: 'Compaction' },
+	],
+	initialKey: activeSource,
+	buttonClass: 'tab',
+	ariaLabel: 'Request sources',
+	controls: 'panel',
+	countOf: (source) => ' (' + Array.from(records.values()).filter((record) => inSource(record, source)).length + ')',
+	onActivate(tab, { focused }) {
+		activeSource = tab.key;
+		$('panel').setAttribute('aria-labelledby', 'tab-' + tab.key);
+		render();
+		if (focused) sourceTabs.focus();
+	},
+});
+
 // ---- table ----
 
 function visible() {
-	const show = filter.value;
 	return Array.from(records.values())
-		.filter((record) => show === 'all' || channelOf(record) === show)
+		.filter((record) => inSource(record, activeSource))
 		.sort((a, b) => b.sequence - a.sequence);
 }
 
@@ -129,12 +155,14 @@ function render() {
 	$('t-hit').className = 'value' + (hasUsage ? ' ' + hitClass(totalHit) : '');
 	$('t-cost').textContent = hasUsage ? dashFormatCost(totals.cost, 4) : '–';
 	updateStatus();
+	sourceTabs.update();
 
 	const shown = visible();
 	if (follow.checked && shown.length) selected = shown[0].sequence;
-	if (!shown.some((record) => record.sequence === selected) && !records.has(selected)) selected = null;
+	if (!shown.some((record) => record.sequence === selected)) selected = null;
 	$('shown').textContent = shown.length + ' shown';
 	$('empty').style.display = shown.length ? 'none' : 'block';
+	$('empty').textContent = all.length ? 'No requests from this source.' : 'No requests yet. Send a prompt in pi.';
 
 	const fragment = document.createDocumentFragment();
 	for (const record of shown) {
@@ -578,7 +606,6 @@ function showDetail(detail, rerender) {
 
 // ---- wiring ----
 
-filter.addEventListener('change', render);
 follow.addEventListener('change', () => { if (follow.checked) render(); });
 $('clear').addEventListener('click', async () => {
 	try {
