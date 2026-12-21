@@ -148,6 +148,12 @@ belongs in a code comment or the extension's README.
   `_shared/pi-config.ts`. Untrusted projects are treated as having an empty
   file, except for the `profile` key. Two pi processes writing it at the same
   time isn't supported.
+- **Global document.** `~/.pi/agent/pi-config.json`. Machine-local, not in
+  the repo and not linked by `link-global.sh`. Only its `profile` key is used.
+- **Global default profile.** The `profile` in the global document. Sessions
+  in projects with no `profile` of their own use it. `/profile` sets it when
+  none is set and asks before replacing a different one. Not to be confused
+  with the profile named `default`, the fallback after a delete.
 - **Profile.** A full settings file in `.pi/profiles/<name>.json`. Switching
   profiles replaces the active settings. The active profile's name is stored
   under `profile` in the per-project document.

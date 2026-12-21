@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { piConfigPath } from "../_shared/pi-config.ts";
+import { readFileSync } from "node:fs";
+import { globalPiConfigPath, piConfigPath } from "../_shared/pi-config.ts";
 import { getStatusRegistry } from "../_shared/status-registry.ts";
 import { registerSessionProfileBinding } from "../_shared/session-profile-binding.ts";
 import { declareProfileModelSlot } from "../_shared/profile-model-slots.ts";
@@ -163,7 +164,18 @@ function createHarness(options: HarnessOptions = {}) {
 
 const tempDirectories: string[] = [];
 
+const globalDocument = (): Record<string, unknown> | undefined => {
+	try {
+		return JSON.parse(readFileSync(globalPiConfigPath(), "utf8"));
+	} catch {
+		return undefined;
+	}
+};
+const writeGlobalDocument = (document: Record<string, unknown>) =>
+	writeFileSync(globalPiConfigPath(), `${JSON.stringify(document)}\n`);
+
 afterEach(() => {
+	rmSync(globalPiConfigPath(), { force: true });
 	while (tempDirectories.length > 0) {
 		rmSync(tempDirectories.pop()!, { recursive: true, force: true });
 	}
@@ -364,6 +376,94 @@ describe("config profiles extension", () => {
 		expect(harness.appendEntry).toHaveBeenCalledWith("configProfiles", { active: "focused" });
 		expect(harness.notify).toHaveBeenCalledWith('Switched to profile "focused". Reloading…', "info");
 		expect(harness.reload).toHaveBeenCalledOnce();
+	});
+
+	describe("global default profile", () => {
+		it("becomes the switched-to profile when none is set", async () => {
+			const harness = createHarness({ active: "default" });
+			await harness.runProfileCommand("focused");
+			expect(globalDocument()).toEqual({ profile: "focused" });
+			expect(harness.select).not.toHaveBeenCalled();
+			expect(harness.notify).toHaveBeenCalledWith(
+				'"focused" is now the global default profile for projects without their own.',
+				"info",
+			);
+			expect(harness.reload).toHaveBeenCalledOnce();
+		});
+
+		it("asks before replacing a different global default and keeps other keys", async () => {
+			writeGlobalDocument({ profile: "openai", other: 1 });
+			const harness = createHarness({ active: "default" });
+			harness.select.mockResolvedValue('  Replace "openai" with "focused"');
+			await harness.runProfileCommand("focused");
+			expect(harness.select).toHaveBeenCalledWith('Make "focused" the global default profile?', [
+				'  Replace "openai" with "focused"',
+				'  Keep "openai"',
+			]);
+			expect(globalDocument()).toEqual({ profile: "focused", other: 1 });
+			expect(harness.reload).toHaveBeenCalledOnce();
+		});
+
+		it.each([['  Keep "openai"'], [undefined]])("keeps the global default when the answer is %s", async (answer) => {
+			writeGlobalDocument({ profile: "openai" });
+			const harness = createHarness({ active: "default" });
+			harness.select.mockResolvedValue(answer);
+			await harness.runProfileCommand("focused");
+			expect(globalDocument()).toEqual({ profile: "openai" });
+			expect(harness.switchProfile).toHaveBeenCalledWith(harness.ctx.cwd, "focused");
+			expect(harness.reload).toHaveBeenCalledOnce();
+		});
+
+		it("does not ask when the global default is already the new profile", async () => {
+			writeGlobalDocument({ profile: "focused" });
+			const harness = createHarness({ active: "default" });
+			await harness.runProfileCommand("focused");
+			expect(harness.select).not.toHaveBeenCalled();
+			expect(globalDocument()).toEqual({ profile: "focused" });
+		});
+
+		it("leaves the global default alone without a UI", async () => {
+			const harness = createHarness({ active: "default" });
+			await harness.runProfileCommand("focused", { ...harness.ctx, hasUI: false });
+			expect(globalDocument()).toBeUndefined();
+			expect(harness.switchProfile).toHaveBeenCalledWith(harness.ctx.cwd, "focused");
+		});
+
+		it("is offered for a newly added profile", async () => {
+			const harness = createHarness({ active: "default" });
+			harness.select.mockResolvedValueOnce("  Add profile");
+			harness.input.mockResolvedValue("fresh");
+			await harness.runProfileCommand("");
+			expect(globalDocument()).toEqual({ profile: "fresh" });
+		});
+
+		it("is not changed by a failed switch", async () => {
+			const harness = createHarness({ active: "default", switchError: new Error("nope") });
+			await harness.runProfileCommand("focused");
+			expect(globalDocument()).toBeUndefined();
+		});
+
+		it("is cleared when that profile is deleted", async () => {
+			writeGlobalDocument({ profile: "other", keep: true });
+			const harness = createHarness({ profiles: ["default", "focused", "other"], active: "default" });
+			harness.select.mockResolvedValueOnce("  Delete profile").mockResolvedValueOnce("  other");
+			harness.confirm.mockResolvedValue(true);
+			await harness.runProfileCommand("");
+			expect(globalDocument()).toEqual({ keep: true });
+			expect(harness.notify).toHaveBeenCalledWith(
+				'"other" is no longer the global default profile. No global default is set.',
+				"warning",
+			);
+		});
+
+		it("is kept when a different profile is deleted", async () => {
+			writeGlobalDocument({ profile: "focused" });
+			const harness = createHarness({ profiles: ["default", "focused", "other"], active: "default" });
+			harness.select.mockResolvedValueOnce("  Delete profile").mockResolvedValueOnce("  other");
+			harness.confirm.mockResolvedValue(true);
+			await harness.runProfileCommand("");
+			expect(globalDocument()).toEqual({ profile: "focused" });
+		});
 	});
 
 	it("applies the target profile's normal model before reloading", async () => {

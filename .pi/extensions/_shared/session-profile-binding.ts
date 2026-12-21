@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import {
 	profilePath,
 	profilesDirectoryFor,
+	readGlobalProfile,
 	readProjectProfile,
 	sessionProfileName,
 } from "./profile-document.ts";
@@ -16,7 +17,8 @@ import { readSessionProfileHandoff } from "./session-profile-transfer.ts";
 /** Why a session started; only reload changes Profile resolution. */
 export type SessionBoundaryReason = "startup" | "reload" | "new" | "resume" | "fork";
 
-type SessionProfileOrigin = "entry" | "handoff" | "marker" | "none";
+/** `marker` is the project `profile`; `global` is the global default Profile. */
+type SessionProfileOrigin = "entry" | "handoff" | "marker" | "global" | "none";
 
 /** The immutable Session profile binding visible to Profile-aware adapters. */
 export interface SessionProfileBinding {
@@ -176,6 +178,20 @@ function resolveSessionProfileSlot(input: {
 				remembered: false,
 			};
 		}
+
+		// The global default (`~/.pi/agent/pi-config.json` `profile`) covers
+		// projects that declare no Profile of their own.
+		const fromGlobal = readGlobalProfile();
+		if (fromGlobal !== undefined) {
+			return {
+				binding: Object.freeze({
+					profileName: fromGlobal,
+					settingsPath: profilePath(input.profilesDirectory, fromGlobal),
+				}),
+				origin: "global",
+				remembered: false,
+			};
+		}
 	}
 
 	return {
@@ -297,7 +313,8 @@ async function initializeRecord(
 	ctx: ExtensionContext,
 ): Promise<void> {
 	const { slot } = run;
-	if (record.adapter.name !== "config-profiles" || slot.origin !== "marker" || slot.binding.profileName === undefined) {
+	const declared = slot.origin === "marker" || slot.origin === "global";
+	if (record.adapter.name !== "config-profiles" || !declared || slot.binding.profileName === undefined) {
 		await record.adapter.initialize(slot.binding, event, ctx);
 		return;
 	}

@@ -1,4 +1,4 @@
-# Per-project state: `.pi/pi-config.json`
+# Pi-Config state: `.pi/pi-config.json` and `~/.pi/agent/pi-config.json`
 
 Each project tracks its own Pi-Config settings in a committed
 `.pi/pi-config.json` at the project root. This file is **owned by the
@@ -34,11 +34,36 @@ Namespaced and additive; readers ignore unknown keys.
 }
 ```
 
+## Global document: `~/.pi/agent/pi-config.json`
+
+A second copy of the document lives in pi's agent directory
+(`getAgentDir()`, so `PI_CODING_AGENT_DIR` moves it; `PI_CONFIG_GLOBAL_FILE`
+overrides the path outright, which the test setup uses). It stays on this
+machine: it is outside the repo and `scripts/link-global.sh` does not link
+it. It is user-owned, so it is not trust-gated.
+
+Only `profile` is read from it: the **global default profile**, used by
+sessions in projects that declare no `profile` of their own.
+
+```jsonc
+{ "profile": "claude" }
+```
+
+`/profile` maintains it. After a successful switch or create (not Plan Mode's
+own switches, and not without a UI):
+
+- no global default yet → the new profile becomes it;
+- the global default already is the new profile → nothing changes;
+- a different global default → `/profile` asks whether to replace it.
+
+Deleting the profile that is the global default removes the declaration, so
+new sessions never bind to a missing file.
+
 ## Precedence
 
 | Concern | Winner first |
 | --- | --- |
-| Profile | session entry → handoff → project `profile` → none |
+| Profile | session entry → handoff → project `profile` → global `profile` → none |
 | Approval mode | project `permissions.mode` → `"auto-review"` |
 | Exec policy | global rules → project `execPolicy.rules` → global `defaultAction` (global always wins) |
 
@@ -87,4 +112,9 @@ Notes:
 - `policy-permissions/mode-store.ts` — `permissions.mode` read/write
   (`ModePersistenceOptions.projectTrusted`).
 - `_shared/session-profile-binding.ts` — resolves the project `profile`
-  (any trust level).
+  (any trust level), then the global `profile`.
+- `_shared/pi-config.ts` → `globalPiConfigPath` / `readGlobalDocument` /
+  `mutateGlobalDocument`; `_shared/profile-document.ts` →
+  `readGlobalProfile()` / `writeGlobalProfile(name)`.
+- `config-profiles/index.ts` — offers the global default after `/profile`
+  switch/create and clears it when that profile is deleted.

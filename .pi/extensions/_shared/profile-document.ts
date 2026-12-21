@@ -1,5 +1,5 @@
 import { dirname, extname, join } from "node:path";
-import { mutateProjectDocument, readProjectDocument } from "./pi-config.ts";
+import { mutateGlobalDocument, mutateProjectDocument, readGlobalDocument, readProjectDocument } from "./pi-config.ts";
 /** Custom session entry type recording the session's profile name. */
 export const CONFIG_PROFILES_ENTRY_TYPE = "configProfiles";
 
@@ -48,7 +48,30 @@ export function profilePath(profilesDirectory: string, name: string): string {
  * project trust, so this read is not trust-gated.
  */
 export function readProjectProfile(cwd: string): string | undefined {
-	const profile = readProjectDocument(cwd, true)?.profile;
+	return validDeclaredProfile(readProjectDocument(cwd, true)?.profile);
+}
+
+/**
+ * Return the global default Profile declared as `profile` in the global
+ * document (`~/.pi/agent/pi-config.json`), or undefined for a missing,
+ * malformed, or invalid declaration. Sessions with no session entry, handoff,
+ * or project `profile` use it.
+ */
+export function readGlobalProfile(): string | undefined {
+	return validDeclaredProfile(readGlobalDocument()?.profile);
+}
+
+/** Set the global default Profile, or remove it with `undefined`, preserving every other key. */
+export function writeGlobalProfile(name: string | undefined): void {
+	if (name !== undefined) validateProfileName(name);
+	mutateGlobalDocument((document) => {
+		if (name !== undefined) return { ...document, profile: name };
+		const { profile: _previous, ...rest } = document;
+		return rest;
+	});
+}
+
+function validDeclaredProfile(profile: unknown): string | undefined {
 	if (typeof profile !== "string") return undefined;
 	try {
 		return validateProfileName(profile);

@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { globalPiConfigPath } from "./pi-config.ts";
 import { CONFIG_PROFILES_ENTRY_TYPE } from "./profile-document.ts";
 import {
 	registerSessionProfileBinding,
@@ -220,6 +221,40 @@ describe("Session profile binding", () => {
 
 		expect(observed.map((binding) => binding.profileName)).toEqual(["handoff", "focused", undefined]);
 		expect(observed[2]?.settingsPath).toBe(unboundPaths.settingsPath);
+	});
+
+	it("falls back to the global default profile after the project marker, and remembers it", async () => {
+		const globalPath = globalPiConfigPath();
+		writeFileSync(globalPath, JSON.stringify({ profile: "everywhere" }));
+		try {
+			const unmarked = fixture(null);
+			const marked = fixture("focused");
+			const observed: SessionProfileBinding[] = [];
+			const appended: string[] = [];
+			const observe = (paths: ReturnType<typeof fixture>) => register(paths, testAdapter("tools-advisor", [], {
+				initialize: (binding) => { observed.push(binding); },
+			}));
+			const profiles = (paths: ReturnType<typeof fixture>) => register(paths, {
+				name: "config-profiles",
+				validateMarkerProfile: () => {},
+				appendProfileEntry: (name) => { appended.push(name); },
+				onMarkerFailure: () => {},
+				initialize: () => {},
+			});
+
+			profiles(unmarked);
+			await observe(unmarked).start(...Object.values(lifecycle([], "startup", undefined, { cwd: unmarked.root })) as [SessionStartEvent, ExtensionContext]);
+			profiles(marked);
+			await observe(marked).start(...Object.values(lifecycle([], "startup", undefined, { cwd: marked.root })) as [SessionStartEvent, ExtensionContext]);
+
+			expect(observed).toEqual([
+				{ profileName: "everywhere", settingsPath: join(unmarked.profilesDirectory, "everywhere.json") },
+				{ profileName: "focused", settingsPath: join(marked.profilesDirectory, "focused.json") },
+			]);
+			expect(appended).toEqual(["everywhere", "focused"]);
+		} finally {
+			rmSync(globalPath, { force: true });
+		}
 	});
 
 	it("preserves an explicit unbound handoff instead of falling back to the marker", async () => {

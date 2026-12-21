@@ -5,7 +5,9 @@ import type { PiNativeDefaults } from "../_shared/pi-defaults.ts";
 import { applySelectionFromDocument } from "../_shared/model-selection-runtime.ts";
 import {
 	CONFIG_PROFILES_ENTRY_TYPE,
+	readGlobalProfile,
 	sessionProfileName,
+	writeGlobalProfile,
 } from "../_shared/profile-document.ts";
 import { pickGuiOption, pickGuiOptionWithKeys } from "../_shared/gui-option-list.ts";
 import { getProfileModelSlotRegistry, type ProfileModelSlot } from "../_shared/profile-model-slots.ts";
@@ -63,6 +65,49 @@ function renderProfileTransitionNotice(
 			return;
 		case "active-profile-reapplied":
 			ctx.ui.notify(`Saved profile "${notice.name}". Reloading…`, "info");
+	}
+}
+
+const REPLACE_GLOBAL_DEFAULT = "replace";
+const KEEP_GLOBAL_DEFAULT = "keep";
+
+/**
+ * After `/profile` switches to or creates `name`: make it the global default
+ * profile when there is none, or ask before replacing a different one.
+ * Without a UI nothing changes. Failures are reported, never thrown, so the
+ * profile switch itself still completes.
+ */
+async function offerGlobalDefault(name: string, ctx: ExtensionCommandContext): Promise<void> {
+	if (!ctx.hasUI) return;
+	try {
+		const current = readGlobalProfile();
+		if (current === name) return;
+		if (current !== undefined) {
+			const choice = await pickGuiOption(ctx, {
+				title: `Make "${name}" the global default profile?`,
+				message: `Projects without their own profile use "${current}".`,
+				options: [
+					{ label: `Replace "${current}" with "${name}"`, value: REPLACE_GLOBAL_DEFAULT },
+					{ label: `Keep "${current}"`, value: KEEP_GLOBAL_DEFAULT },
+				],
+			});
+			if (choice !== REPLACE_GLOBAL_DEFAULT) return;
+		}
+		writeGlobalProfile(name);
+		ctx.ui.notify(`"${name}" is now the global default profile for projects without their own.`, "info");
+	} catch (error) {
+		ctx.ui.notify(`Could not update the global default profile: ${errorMessage(error)}`, "error");
+	}
+}
+
+/** Remove a deleted profile as the global default so new sessions do not bind to a missing file. */
+function forgetDeletedGlobalDefault(name: string, ctx: ExtensionCommandContext): void {
+	try {
+		if (readGlobalProfile() !== name) return;
+		writeGlobalProfile(undefined);
+		ctx.ui.notify(`"${name}" is no longer the global default profile. No global default is set.`, "warning");
+	} catch (error) {
+		ctx.ui.notify(`Could not clear the global default profile: ${errorMessage(error)}`, "error");
 	}
 }
 
@@ -150,12 +195,15 @@ export function createConfigProfilesExtension(dependencies: ConfigProfilesDepend
 			const adapter: ProfileTransitionLifecycleAdapter = {
 				switchProfile: async (name) => {
 					await store.switchProfile(ctx.cwd, name);
+					await offerGlobalDefault(name, ctx);
 				},
 				createProfile: async (name, source) => {
 					await store.createProfile(ctx.cwd, name, source);
+					await offerGlobalDefault(name, ctx);
 				},
 				deleteProfile: async (name, options) => {
 					await store.deleteProfile(ctx.cwd, name, options);
+					forgetDeletedGlobalDefault(name, ctx);
 				},
 				readProfile: (name) => store.readProfile(name),
 				publishSessionProfile: (name) => {
@@ -222,6 +270,7 @@ export function createConfigProfilesExtension(dependencies: ConfigProfilesDepend
 				} else {
 					await store.deleteProfile(ctx.cwd, name, { replaceMarker: false });
 					ctx.ui.notify(`Deleted profile "${name}".`, "info");
+					forgetDeletedGlobalDefault(name, ctx);
 				}
 			} catch (error) {
 				ctx.ui.notify(`Could not delete settings profile: ${errorMessage(error)}`, "error");

@@ -16,7 +16,7 @@
  * atomic writes, and sibling/unknown-key preservation.
  *
  * Precedence (see .pi/docs/pi-config.md):
- *   profile       session entry > handoff > project `profile` > none
+ *   profile       session entry > handoff > project `profile` > global `profile` > none
  *   approval mode project `permissions.mode` > "auto-review"
  *   exec policy   global rules > project rules > global defaultAction
  *
@@ -31,12 +31,36 @@
  *     "execPolicy": { "rules": [ ... ] } }
  * Full schema lives in `.pi/docs/pi-config.md`.
  */
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import * as path from "node:path";
 import { isRecord, readSettingsDocument, writeSettingsDocument } from "./settings-document.ts";
 
 /** Path of `<project>/.pi/pi-config.json`. */
 export function piConfigPath(cwd: string): string {
 	return path.join(cwd, ".pi", "pi-config.json");
+}
+
+/**
+ * Path of the global document, `<agent dir>/pi-config.json` (normally
+ * `~/.pi/agent/pi-config.json`). It stays on this machine: it is outside the
+ * repo and `scripts/link-global.sh` does not link it. It is user-owned, so
+ * reads and writes are not trust-gated. `PI_CONFIG_GLOBAL_FILE` redirects it;
+ * the test setup points it at a temporary file.
+ */
+export function globalPiConfigPath(): string {
+	return process.env.PI_CONFIG_GLOBAL_FILE ?? path.join(getAgentDir(), "pi-config.json");
+}
+
+/** Read the global document; undefined when it is missing, malformed, or empty. */
+export function readGlobalDocument(): Record<string, unknown> | undefined {
+	return readDocumentAtPath(globalPiConfigPath());
+}
+
+/** Read-modify-write the global document, preserving unknown keys. */
+export function mutateGlobalDocument(
+	mutate: (document: Record<string, unknown>) => Record<string, unknown>,
+): Record<string, unknown> {
+	return mutateDocumentAtPath(globalPiConfigPath(), mutate);
 }
 
 /**

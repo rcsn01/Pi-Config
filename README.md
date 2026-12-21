@@ -158,6 +158,8 @@ To create a profile, copy an existing file in `.pi/profiles`, rename the copy, a
 
 The active profile is recorded as `profile` in `.pi/pi-config.json` (see `.pi/docs/pi-config.md`); `/profile` writes it, and it is honored whether or not the project is trusted.
 
+Projects that record no profile use the global default profile, stored as `profile` in `~/.pi/agent/pi-config.json`. That file stays on the machine; it isn't in the repo and `scripts/link-global.sh` doesn't link it. The first `/profile` switch or new profile on a machine sets it. After that, switching to a different profile asks whether to replace the global default. Deleting the profile that is the global default clears it.
+
 Switching writes back the outgoing settings, replaces the complete active document, applies the new profile's saved model selection for the current mode (`uiModelSelector.profiles.normal` or `.plan`) to the current session, and reloads Pi's resources while retaining the current conversation. A plain `/reload` without a profile switch still preserves the session model.
 
 Plan Mode reads its model from `uiModelSelector.profiles.plan` in the active `.pi/settings.json`. Model or thinking-level changes made while Plan Mode is active are saved back to that project setting; no separate global Plan Mode profile is used.
