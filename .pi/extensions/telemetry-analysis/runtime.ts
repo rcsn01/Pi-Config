@@ -3,6 +3,7 @@ import {
 	createPersistentDashboardRuntime,
 	type PersistentDashboardRuntime,
 } from "../_shared/dashboard-runtime.ts";
+import { createDashboardServer, type DashboardRoutes } from "../_shared/dashboard-server.ts";
 import {
 	createAnalysisCapture,
 	type AnalysisCaptureOptions,
@@ -12,8 +13,7 @@ import {
 	type AnalysisRecordSummary,
 	type AnalysisSummaryQuery,
 } from "./analysis-capture.ts";
-import type { AnalysisServer } from "./server.ts";
-import { createAnalysisServer } from "./server.ts";
+import { analysisRoutes } from "./server.ts";
 
 export type { AnalysisEvent, AnalysisRecord, AnalysisRecordSummary, AnalysisSummaryQuery } from "./analysis-capture.ts";
 
@@ -30,17 +30,14 @@ export interface AnalysisRuntime {
 export interface AnalysisRuntimeStore extends AnalysisRuntime {
 	isActive(): boolean;
 	setNotify(notify?: (message: string) => void): void;
+	setRoutes(routes: DashboardRoutes): void;
 	getSummary(query?: AnalysisSummaryQuery): AnalysisSummary;
 	getRecord(sequence: number): AnalysisRecord | undefined;
 	clear(): void;
 }
 
 export interface RuntimeOptions extends AnalysisCaptureOptions {
-	serverFactory?: (source: {
-		getSummary: (query?: AnalysisSummaryQuery) => AnalysisSummary;
-		getRecord: (sequence: number) => AnalysisRecord | undefined;
-		clear: () => void;
-	}) => AnalysisServer;
+	serverFactory?: typeof createDashboardServer;
 }
 
 export function createAnalysisRuntime(options: RuntimeOptions = {}): AnalysisRuntimeStore {
@@ -56,10 +53,10 @@ export function createAnalysisRuntime(options: RuntimeOptions = {}): AnalysisRun
 	});
 
 	const getSummary = (query?: AnalysisSummaryQuery): AnalysisSummary => ({ activatedAt, ...capture.getSummary(query) });
-	const source = { getSummary, getRecord: capture.getRecord, clear: capture.clear };
+	let routes = analysisRoutes({ getSummary, getRecord: capture.getRecord, clear: capture.clear });
 
 	const lifecycle = createDashboardRuntimeLifecycle({
-		createServer: () => (options.serverFactory ?? createAnalysisServer)(source),
+		createServer: () => (options.serverFactory ?? createDashboardServer)({ serverName: "analysis", routes: () => routes }),
 		onActivated: () => {
 			activatedAt = now();
 		},
@@ -75,6 +72,9 @@ export function createAnalysisRuntime(options: RuntimeOptions = {}): AnalysisRun
 		...lifecycle,
 		setNotify(next) {
 			notify = next;
+		},
+		setRoutes(next) {
+			routes = next;
 		},
 		observe(event) {
 			if (activatedAt === undefined) return;
@@ -93,8 +93,9 @@ export function createAnalysisRuntime(options: RuntimeOptions = {}): AnalysisRun
  */
 export const persistentAnalysisRuntime: PersistentDashboardRuntime<AnalysisRuntimeStore, { notify?: (message: string) => void }> =
 	createPersistentDashboardRuntime({
-		key: Symbol.for("pi.extensions.telemetry-analysis.runtime.v1"),
+		key: Symbol.for("pi.extensions.telemetry-analysis.runtime.v2"),
 		create: (options) => createAnalysisRuntime(options ?? {}),
+		routes: (runtime: AnalysisRuntimeStore) => analysisRoutes(runtime),
 	});
 
 /** Acquire the persistent runtime and hand it the current notify forwarder. */

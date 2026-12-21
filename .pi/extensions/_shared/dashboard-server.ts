@@ -7,11 +7,17 @@ export interface DashboardServer {
 	close(): Promise<void>;
 }
 
-export interface DashboardServerOptions {
+/** What a dashboard serves, apart from the socket and token that serve it. */
+export interface DashboardRoutes {
 	page: string;
-	serverName: string;
 	/** Handle an authenticated API request. Return falsy to fall through to the 405 response. */
 	handleApi(request: IncomingMessage, response: ServerResponse, url: URL): boolean | undefined;
+}
+
+export interface DashboardServerOptions {
+	serverName: string;
+	/** Read on every request, so a reload can replace the routes of a running server. */
+	routes(): DashboardRoutes;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -35,7 +41,7 @@ function isLoopback(address: string | undefined): boolean {
 }
 
 /**
- * Loopback dashboard server with a secret capability token. Serves `page` at `/`
+ * Loopback dashboard server with a secret capability token. Serves the page at `/`
  * without authentication and delegates every other request to `handleApi` behind
  * a bearer-token gate. Only one page and one API surface per server; keep the
  * route handling in the calling extension.
@@ -62,7 +68,7 @@ export function createDashboardServer(options: DashboardServerOptions): Dashboar
 					}
 					const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
 					if (url.pathname === "/" && request.method === "GET") {
-						response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(options.page);
+						response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(options.routes().page);
 						return;
 					}
 					if (!authorized(request.headers.authorization, capability!)) {
@@ -72,7 +78,7 @@ export function createDashboardServer(options: DashboardServerOptions): Dashboar
 						}).end("Unauthorized");
 						return;
 					}
-					if (options.handleApi(request, response, url)) return;
+					if (options.routes().handleApi(request, response, url)) return;
 					response.writeHead(405, {
 						"Content-Type": "text/plain; charset=utf-8",
 						Allow: "GET, POST",

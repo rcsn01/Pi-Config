@@ -4,9 +4,10 @@ import {
 	createPersistentDashboardRuntime,
 	type PersistentDashboardRuntime,
 } from "../_shared/dashboard-runtime.ts";
+import { createDashboardServer, type DashboardRoutes } from "../_shared/dashboard-server.ts";
 import { scanGlobalUsage, type ScanGlobalUsageOptions } from "./global-usage-store.ts";
 import { toTelemetryUsagePayload, type TelemetryUsageState } from "./payload.ts";
-import { createTelemetryUsageServer, type TelemetryUsageServer } from "./server.ts";
+import { telemetryUsageRoutes } from "./server.ts";
 
 export interface TelemetryUsageRuntime {
 	start(): Promise<{ url: string }>;
@@ -17,14 +18,12 @@ export interface TelemetryUsageRuntimeStore extends TelemetryUsageRuntime {
 	isActive(): boolean;
 	getState(): TelemetryUsageState;
 	refresh(): Promise<void>;
+	setRoutes(routes: DashboardRoutes): void;
 }
 
 export interface TelemetryUsageRuntimeOptions {
 	scan?: (options?: ScanGlobalUsageOptions) => Promise<GlobalUsageSnapshot>;
-	serverFactory?: (source: {
-		getState: () => TelemetryUsageState;
-		refresh: () => Promise<void>;
-	}) => TelemetryUsageServer;
+	serverFactory?: typeof createDashboardServer;
 }
 
 function cloneState(state: TelemetryUsageState): TelemetryUsageState {
@@ -76,9 +75,9 @@ export function createTelemetryUsageRuntime(
 		return current;
 	};
 
-	const source = { getState, refresh };
+	let routes = telemetryUsageRoutes({ getState, refresh });
 	const lifecycle = createDashboardRuntimeLifecycle({
-		createServer: () => (options.serverFactory ?? createTelemetryUsageServer)(source),
+		createServer: () => (options.serverFactory ?? createDashboardServer)({ serverName: "telemetry usage", routes: () => routes }),
 		onActivated: () => {
 			void refresh();
 		},
@@ -94,6 +93,9 @@ export function createTelemetryUsageRuntime(
 		...lifecycle,
 		getState,
 		refresh,
+		setRoutes(next) {
+			routes = next;
+		},
 	};
 }
 
@@ -104,6 +106,7 @@ export function createTelemetryUsageRuntime(
  */
 export const persistentUsageRuntime: PersistentDashboardRuntime<TelemetryUsageRuntimeStore, TelemetryUsageRuntimeOptions> =
 	createPersistentDashboardRuntime({
-		key: Symbol.for("pi.extensions.telemetry-usage.runtime.v1"),
+		key: Symbol.for("pi.extensions.telemetry-usage.runtime.v2"),
 		create: (options) => createTelemetryUsageRuntime(options ?? {}),
+		routes: (runtime: TelemetryUsageRuntimeStore) => telemetryUsageRoutes(runtime),
 	});

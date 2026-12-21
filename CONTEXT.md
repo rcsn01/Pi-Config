@@ -107,7 +107,8 @@ belongs in a code comment or the extension's README.
   best effort. If forwarding fails, the child's work still succeeds.
 - **Persistent dashboard runtime.** `_shared/dashboard-runtime.ts`. Starts and
   stops the local web server both dashboards use, and keeps it alive across
-  `/reload`.
+  `/reload`. A reload replaces the page and API it serves. Code that collects
+  and stores the data stays as it was until Pi restarts.
 - **Dashboard request lifecycle.** `_shared/dashboard-request-lifecycle.ts`.
   Browser-side code both dashboards use to make authenticated requests, cancel
   stale ones, and report errors.

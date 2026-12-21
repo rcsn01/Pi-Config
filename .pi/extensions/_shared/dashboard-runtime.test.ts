@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createDashboardRuntimeLifecycle,
 	createPersistentDashboardRuntime,
-	type DashboardRuntimeLike,
 	type PersistentDashboardRuntime,
+	type RoutedDashboardRuntime,
 } from "./dashboard-runtime.ts";
 
-interface FakeRuntime extends DashboardRuntimeLike {
+interface FakeRuntime extends RoutedDashboardRuntime {
 	active: boolean;
 }
 
@@ -14,6 +14,7 @@ function fakeRuntime(overrides: Partial<FakeRuntime> = {}): FakeRuntime {
 	const runtime: FakeRuntime = {
 		active: true,
 		isActive: () => runtime.active,
+		setRoutes: vi.fn(),
 		close: vi.fn(async () => {
 			runtime.active = false;
 		}),
@@ -44,6 +45,7 @@ function storeFor(create?: (options?: { label?: string }) => FakeRuntime) {
 	return createPersistentDashboardRuntime<FakeRuntime, { label?: string }>({
 		key: uniqueKey(),
 		create: create ?? (() => fakeRuntime()),
+		routes: () => ({ page: "", handleApi: () => false }),
 	});
 }
 

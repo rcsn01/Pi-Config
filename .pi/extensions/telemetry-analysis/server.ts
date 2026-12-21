@@ -1,9 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createDashboardServer, type DashboardServer } from "../_shared/dashboard-server.ts";
+import type { DashboardRoutes } from "../_shared/dashboard-server.ts";
 import { ANALYSIS_PAGE } from "./page.ts";
 import type { AnalysisRecord, AnalysisSummary, AnalysisSummaryQuery } from "./runtime.ts";
-
-export type AnalysisServer = DashboardServer;
 
 interface AnalysisSource {
 	getSummary(query?: AnalysisSummaryQuery): AnalysisSummary;
@@ -22,10 +20,9 @@ function summaryQuery(url: URL): AnalysisSummaryQuery {
 	return since === undefined ? {} : { since, epoch };
 }
 
-export function createAnalysisServer(source: AnalysisSource): AnalysisServer {
-	return createDashboardServer({
+export function analysisRoutes(source: AnalysisSource): DashboardRoutes {
+	return {
 		page: ANALYSIS_PAGE,
-		serverName: "analysis",
 		handleApi(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
 			if (url.pathname === "/api/summary" && request.method === "GET") {
 				response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(source.getSummary(summaryQuery(url))));
@@ -48,5 +45,5 @@ export function createAnalysisServer(source: AnalysisSource): AnalysisServer {
 			}
 			return false;
 		},
-	});
+	};
 }

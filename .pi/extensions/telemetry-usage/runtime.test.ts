@@ -138,7 +138,9 @@ describe("telemetry usage runtime", () => {
 			serverFactory: () => server,
 		};
 		const runtime = persistentUsageRuntime.get(options);
+		const setRoutes = vi.spyOn(runtime, "setRoutes");
 		expect(persistentUsageRuntime.get()).toBe(runtime);
+		expect(setRoutes).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ page: expect.stringContaining("<html") }));
 		await runtime.start();
 		await persistentUsageRuntime.resetForTests();
 		expect(runtime.isActive()).toBe(false);

@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import { describe, expect, it, vi } from "vitest";
-import { createTelemetryUsageServer } from "./server.ts";
+import { createDashboardServer } from "../_shared/dashboard-server.ts";
+import { telemetryUsageRoutes } from "./server.ts";
 
 function requestWithHost(port: string, token: string, host: string): Promise<number> {
 	return new Promise((resolve, reject) => {
@@ -24,7 +25,7 @@ describe("telemetry usage loopback server", () => {
 			getState: () => ({ phase: "ready" as const, data: { scannedAt: 1, sessionCount: 0 } as any }),
 			refresh: vi.fn(async () => {}),
 		};
-		const server = createTelemetryUsageServer(source);
+		const server = createDashboardServer({ serverName: "test", routes: () => telemetryUsageRoutes(source) });
 		const first = await server.start();
 		const second = await server.start();
 		expect(second).toEqual(first);

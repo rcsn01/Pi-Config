@@ -1,6 +1,6 @@
 import { request } from "node:http";
 import { describe, expect, it } from "vitest";
-import { createDashboardServer } from "./dashboard-server.ts";
+import { createDashboardServer, type DashboardRoutes } from "./dashboard-server.ts";
 
 function requestWithHost(port: string, token: string, host: string): Promise<number> {
 	return new Promise((resolve, reject) => {
@@ -21,9 +21,8 @@ function requestWithHost(port: string, token: string, host: string): Promise<num
 describe("dashboard server factory", () => {
 	it("serves the page unauthenticated, gates the API, and handles the 405 fallback", async () => {
 		const calls: string[] = [];
-		const server = createDashboardServer({
+		const routes: DashboardRoutes = {
 			page: "<html>stub page</html>",
-			serverName: "stub",
 			handleApi(request, response, url) {
 				calls.push(`${request.method} ${url.pathname}`);
 				if (url.pathname === "/api/ping" && request.method === "GET") {
@@ -36,7 +35,8 @@ describe("dashboard server factory", () => {
 				}
 				return false;
 			},
-		});
+		};
+		const server = createDashboardServer({ serverName: "stub", routes: () => routes });
 		const first = await server.start();
 		const second = await server.start();
 		expect(second).toEqual(first);

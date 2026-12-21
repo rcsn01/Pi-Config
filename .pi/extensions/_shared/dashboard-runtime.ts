@@ -8,15 +8,25 @@
  * single runtime per key, tracks the current claim, and closes an active,
  * unclaimed runtime after the orphan grace period. Runtime options are
  * honored only when the store creates the runtime; later acquisitions return
- * the existing instance unchanged.
+ * the existing instance after giving it the acquiring module's routes, so
+ * `/reload` updates the page and API while the URL and data stay. The rest of
+ * the runtime keeps the code it was created with until Pi restarts.
+ *
+ * Bump a dashboard's key when its runtime interface changes: reloaded code
+ * would otherwise receive an older runtime without the new members.
  */
 
-import type { DashboardServer } from "./dashboard-server.ts";
+import type { DashboardRoutes, DashboardServer } from "./dashboard-server.ts";
 
 /** The runtime interface the lifetime policy touches. */
 export interface DashboardRuntimeLike {
 	isActive(): boolean;
 	close(): Promise<void>;
+}
+
+/** A runtime whose served page and API can be replaced while it runs. */
+export interface RoutedDashboardRuntime extends DashboardRuntimeLike {
+	setRoutes(routes: DashboardRoutes): void;
 }
 
 export interface DashboardRuntimeLifecycle extends DashboardRuntimeLike {
@@ -123,7 +133,7 @@ export function createDashboardRuntimeLifecycle(
 	return lifecycle;
 }
 
-export interface PersistentDashboardRuntime<T extends DashboardRuntimeLike, Options = void> {
+export interface PersistentDashboardRuntime<T extends RoutedDashboardRuntime, Options = void> {
 	get(options?: Options): T;
 	release(runtime: T): void;
 	close(runtime: T): Promise<void>;
@@ -140,8 +150,8 @@ interface RuntimeGlobalState<T> {
 	orphanTimer?: ReturnType<typeof setTimeout>;
 }
 
-export function createPersistentDashboardRuntime<T extends DashboardRuntimeLike, Options = void>(
-	config: { key: symbol; create: (options?: Options) => T },
+export function createPersistentDashboardRuntime<T extends RoutedDashboardRuntime, Options = void>(
+	config: { key: symbol; create: (options?: Options) => T; routes: (runtime: T) => DashboardRoutes },
 ): PersistentDashboardRuntime<T, Options> {
 	function globalState(): RuntimeGlobalState<T> {
 		const globals = globalThis as typeof globalThis & Record<symbol, RuntimeGlobalState<T> | undefined>;
@@ -159,7 +169,8 @@ export function createPersistentDashboardRuntime<T extends DashboardRuntimeLike,
 			const current = globalState();
 			clearOrphanTimer(current);
 			current.claimed = true;
-			if (!current.runtime) current.runtime = config.create(options);
+			if (current.runtime) current.runtime.setRoutes(config.routes(current.runtime));
+			else current.runtime = config.create(options);
 			return current.runtime;
 		},
 

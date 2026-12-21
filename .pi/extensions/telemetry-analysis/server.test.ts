@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import { describe, expect, it } from "vitest";
-import { createAnalysisServer } from "./server.ts";
+import { createDashboardServer } from "../_shared/dashboard-server.ts";
+import { analysisRoutes } from "./server.ts";
 
 function requestWithHost(port: string, token: string, host: string): Promise<number> {
 	return new Promise((resolve, reject) => {
@@ -31,7 +32,7 @@ describe("analysis loopback server", () => {
 		let clears = 0;
 		const data = source();
 		data.clear = () => { clears++; };
-		const server = createAnalysisServer(data as any);
+		const server = createDashboardServer({ serverName: "test", routes: () => analysisRoutes(data as any) });
 		const { url } = await server.start();
 		const parsed = new URL(url);
 		const token = new URLSearchParams(parsed.hash.slice(1)).get("token")!;

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAnalysisRuntime, getPersistentAnalysisRuntime, persistentAnalysisRuntime } from "./runtime.ts";
+import { createPersistentDashboardRuntime } from "../_shared/dashboard-runtime.ts";
+import { createAnalysisRuntime, type AnalysisRuntimeStore, getPersistentAnalysisRuntime, persistentAnalysisRuntime } from "./runtime.ts";
 
 afterEach(async () => persistentAnalysisRuntime.resetForTests());
 
@@ -18,6 +19,39 @@ describe("analysis runtime", () => {
 		expect((await second.start()).url).toBe(url);
 		expect(second.isActive()).toBe(true);
 		expect(second.getSummary().records).toHaveLength(1);
+	});
+
+	it("serves the reloaded code's page and API from the running server, keeping the URL and records", async () => {
+		const key = Symbol.for("test.analysis-reload");
+		// Each /reload evaluates the modules again, giving a new store over the same global key.
+		const load = (version: string) => createPersistentDashboardRuntime<AnalysisRuntimeStore>({
+			key,
+			create: () => createAnalysisRuntime(),
+			routes: (runtime) => ({
+				page: version,
+				handleApi: (_request, response) => {
+					response.end(`${version}: ${runtime.getSummary().records.length}`);
+					return true;
+				},
+			}),
+		});
+		const before = load("old");
+		const runtime = before.get();
+		try {
+			const { url } = await runtime.start();
+			const { origin, hash } = new URL(url);
+			const headers = { Authorization: `Bearer ${hash.slice("#token=".length)}` };
+			runtime.observe({ type: "request", provider: "openai", api: "x", model: "x", payload: {} });
+			expect(await (await fetch(origin)).text()).toContain("<title>Pi requests</title>");
+
+			await before.dispose(runtime, { permanent: false });
+			const after = load("new").get();
+			expect((await after.start()).url).toBe(url);
+			expect(await (await fetch(origin)).text()).toBe("new");
+			expect(await (await fetch(`${origin}/api/summary`, { headers })).text()).toBe("new: 1");
+		} finally {
+			await before.resetForTests();
+		}
 	});
 
 	it("keeps its close-during-start error at the dashboard seam", async () => {
