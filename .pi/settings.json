@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "0.85.1",
+  "lastChangelogVersion": "1.11.0",
   "outputPad": 1,
   "packages": [],
   "theme": "project-dark",
@@ -24,5 +24,6 @@
         "contextWindow": 500000
       }
     }
-  }
+  },
+  "hideThinkingBlock": true
 }

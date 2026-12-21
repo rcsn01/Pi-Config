@@ -3,13 +3,13 @@
     "profiles": {
       "normal": {
         "provider": "anthropic",
-        "modelId": "claude-opus-5-5",
+        "modelId": "claude-opus-5-6",
         "thinkingLevel": "high",
         "contextWindow": 1000000
       },
       "plan": {
         "provider": "anthropic",
-        "modelId": "claude-opus-5-5",
+        "modelId": "claude-opus-5-6",
         "thinkingLevel": "xhigh",
         "contextWindow": 1000000
       }
@@ -21,18 +21,12 @@
   },
   "subagents": {
     "maxConcurrency": 4,
-    "defaultModel": "anthropic/claude-opus-5-5",
+    "defaultModel": "anthropic/claude-opus-5-6",
     "agentModels": {},
-    "defaultThinkingLevel": "medium",
+    "defaultThinkingLevel": "low",
     "agentThinkingLevels": {},
-    "defaultContextWindow": 256000,
-    "agentContextWindows": {
-      "default": 256000,
-      "explorer": 256000,
-      "worker": 256000,
-      "researcher": 256000,
-      "judge": 256000
-    }
+    "defaultContextWindow": 500000,
+    "agentContextWindows": {}
   },
   "advisor": {
     "enabled": false,
@@ -42,8 +36,8 @@
   },
   "guardian": {
     "provider": "anthropic",
-    "modelId": "claude-sonnet-5-5",
+    "modelId": "claude-sonnet-5-6",
     "thinkingLevel": "high",
-    "contextWindow": 250000
+    "contextWindow": 1000000
   }
 }
