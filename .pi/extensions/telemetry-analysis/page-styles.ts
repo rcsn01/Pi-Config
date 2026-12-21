@@ -44,8 +44,9 @@ th.l, td.l { text-align: left; }
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: var(--hover); }
 tbody tr.selected { background: var(--sel); }
-tbody tr.sub td { color: var(--muted); }
-tbody tr.err td { color: var(--bad); }
+/* Set on the row, not its cells, so the hit rate keeps its own color. */
+tbody tr.sub { color: var(--muted); }
+tbody tr.err { color: var(--bad); }
 tbody tr.fresh { animation: flash 1.2s ease-out; }
 @keyframes flash { from { background: color-mix(in srgb, var(--accent) 25%, transparent); } }
 .hit-hi { color: var(--good); } .hit-mid { color: var(--warn); } .hit-lo { color: var(--bad); }
