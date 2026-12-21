@@ -17,6 +17,9 @@ export function describeSubagentModels(document: Record<string, unknown>): strin
 		...Object.entries(config.agentThinkingLevels)
 			.filter(([, level]) => level !== undefined)
 			.map(([name]) => name),
+		...Object.entries(config.agentContextWindows)
+			.filter(([, contextWindow]) => contextWindow !== undefined)
+			.map(([name]) => name),
 	]).size;
 	return [
 		config.defaultModel ?? "agent defaults",

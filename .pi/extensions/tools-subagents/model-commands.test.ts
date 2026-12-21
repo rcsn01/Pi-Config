@@ -210,7 +210,7 @@ describe("subagents model command", () => {
 		await command.handler("models", ctx);
 
 		const message = ctx.ui.notify.mock.calls.at(-1)?.[0] as string;
-		expect(message).toContain("- worker: openai/gpt-5.2 · thinking low · context 131.1K context");
+		expect(message).toContain("- worker: openai/gpt-5.2 · thinking low · context 131.1K");
 		expect(message).not.toContain("openai/gpt-5.2:high · thinking");
 	});
 
@@ -381,42 +381,112 @@ describe("subagents model command", () => {
 		expect(config.edits).toHaveLength(0);
 	});
 
-	it("applies the three-step shared TUI selector flow", async () => {
+	it("applies the four-step shared TUI selector flow", async () => {
 		const config = memoryConfigStore({ defaultModel: "main", defaultThinkingLevel: "minimal" });
-		const { pickScreen, requests } = scriptedPicker(["all", "openai/gpt-5.2", "high", undefined]);
+		const { pickScreen, requests } = scriptedPicker(["all", "openai/gpt-5.2", "high", "200000", undefined]);
 		const command = createSubagentsCommand({ registry: memoryRegistry([agent()]), config, pickScreen });
 		const ctx = context({ mode: "tui", available: [gpt] });
 		await command.handler("", ctx);
-		expect(pickScreen).toHaveBeenCalledTimes(4);
+		expect(pickScreen).toHaveBeenCalledTimes(5);
+		expect(requests[3]!.currentValue).toBe("default");
+		expect(requests[3]!.items.map((item) => item.value)).toEqual(["default", "400000", "200000", "150000"]);
 		expect(requests[1]!.items.map((item) => item.label)).toContain("Main session model");
 		expect(requests[1]!.items.map((item) => item.value)).toContain("openai/gpt-5.2");
-		expect(config.document).toMatchObject({ defaultModel: "openai/gpt-5.2", defaultThinkingLevel: "high" });
+		expect(config.document).toMatchObject({ defaultModel: "openai/gpt-5.2", defaultThinkingLevel: "high", defaultContextWindow: 200000 });
 		expect(config.updates).toHaveLength(1);
 		expect(config.edits).toEqual([{
 			target: { kind: "all" },
 			model: { kind: "set", setting: "openai/gpt-5.2" },
 			thinking: { kind: "set", level: "high" },
+			context: { kind: "set", contextWindow: 200000 },
 		}]);
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			expect.stringContaining("All subagents now use openai/gpt-5.2 with high thinking"),
+			expect.stringContaining("All subagents now use openai/gpt-5.2 with high thinking and 200K context"),
 			"info",
 		);
 	});
 
 	it("returns from thinking cancellation to model selection", async () => {
 		const config = memoryConfigStore({ defaultModel: "main", defaultThinkingLevel: "minimal" });
-		const { pickScreen } = scriptedPicker(["all", "main", undefined, "main", "high", undefined]);
+		const { pickScreen } = scriptedPicker(["all", "main", undefined, "main", "high", "default", undefined]);
 		const command = createSubagentsCommand({ registry: memoryRegistry([agent()]), config, pickScreen });
 		const ctx = context({ mode: "tui" });
 		await command.handler("", ctx);
-		expect(pickScreen).toHaveBeenCalledTimes(6);
+		expect(pickScreen).toHaveBeenCalledTimes(7);
 		expect(config.document).toMatchObject({ defaultModel: "main", defaultThinkingLevel: "high" });
 		expect(config.updates).toHaveLength(1);
 		expect(config.edits).toEqual([{
 			target: { kind: "all" },
 			model: { kind: "set", setting: "main" },
 			thinking: { kind: "set", level: "high" },
+			context: { kind: "default" },
 		}]);
+	});
+
+	it("returns from context cancellation to thinking selection", async () => {
+		const config = memoryConfigStore({ defaultContextWindow: 300000 });
+		const { pickScreen, requests } = scriptedPicker([
+			"worker", "openai/gpt-5.2", "low", undefined, "high", "inherit", undefined,
+		]);
+		const command = createSubagentsCommand({ registry: memoryRegistry([agent()]), config, pickScreen });
+		const ctx = context({ mode: "tui", available: [gpt] });
+		await command.handler("", ctx);
+		expect(requests.map((request) => request.title)).toEqual([
+			"Configure subagents",
+			"Select model for worker",
+			"Select thinking for worker",
+			"Select context window for worker",
+			"Select thinking for worker",
+			"Select context window for worker",
+			"Configure subagents",
+		]);
+		expect(requests[3]!.items[0]).toMatchObject({ value: "inherit", description: "Uses 300K" });
+		expect(config.edits).toEqual([{
+			target: { kind: "agent", name: "worker" },
+			model: { kind: "set", setting: "openai/gpt-5.2" },
+			thinking: { kind: "set", level: "high" },
+			context: { kind: "inherit" },
+		}]);
+	});
+
+	it("keeps a stored context window selectable and flags one above the model maximum", async () => {
+		const config = memoryConfigStore({ agentContextWindows: { worker: 1_000_000 } });
+		const { pickScreen, requests } = scriptedPicker(["worker", "openai/gpt-5.2", "high", undefined, undefined, undefined, undefined]);
+		const command = createSubagentsCommand({ registry: memoryRegistry([agent()]), config, pickScreen });
+		await command.handler("", context({ mode: "tui", available: [gpt] }));
+		expect(requests[3]!.currentValue).toBe("1000000");
+		expect(requests[3]!.items).toContainEqual({ value: "1000000", label: "1M", description: "Capped at the model's 400K" });
+		expect(config.edits).toHaveLength(0);
+	});
+
+	it("sets and clears context windows by command", async () => {
+		const config = memoryConfigStore({ defaultModel: "main", agentContextWindows: { worker: 64000 } });
+		const command = createSubagentsCommand({ registry: memoryRegistry([agent()]), config });
+		const ctx = context();
+		await command.handler("context all 200k", ctx);
+		expect(config.document).toEqual({ defaultModel: "main", defaultContextWindow: 200000, agentContextWindows: {} });
+		await command.handler("context worker 1M", ctx);
+		expect(config.document).toMatchObject({ defaultContextWindow: 200000, agentContextWindows: { worker: 1000000 } });
+		expect(ctx.ui.notify).toHaveBeenLastCalledWith("worker now uses a 1M context window.", "info");
+		await command.handler("context worker inherit", ctx);
+		expect(config.document).toMatchObject({ defaultContextWindow: 200000, agentContextWindows: {} });
+		await command.handler("context all default", ctx);
+		expect(config.document).toEqual({ defaultModel: "main", agentContextWindows: {} });
+	});
+
+	it.each([
+		["context all inherit", "applies only to an individual agent"],
+		["context worker default", "applies only to all subagents"],
+		["context worker huge", "Subagent context window for worker must be a positive token count"],
+		["context worker 0", "must be a positive token count"],
+		["context missing 200k", "Unknown subagent: missing"],
+	])("rejects %s without writing", async (args, message) => {
+		const config = memoryConfigStore({ defaultModel: "main" });
+		const command = createSubagentsCommand({ registry: memoryRegistry([agent()]), config });
+		const ctx = context();
+		await command.handler(args, ctx);
+		expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringContaining(message), "error");
+		expect(config.updates).toHaveLength(0);
 	});
 
 	it("offers only authenticated models in the interactive picker", async () => {

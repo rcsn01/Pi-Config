@@ -13,6 +13,7 @@ import type {
 	RunSubagentOptions,
 } from "../_shared/subagent-service.ts";
 import { createSubagentChildEventIngestion, type SubagentChildProcessOutcome } from "./child-event-ingestion.ts";
+import { CONTEXT_WINDOW_FLAG } from "./child-context-window.ts";
 import {
 	appendChildModelArgument,
 	appendChildThinkingArgument,
@@ -21,6 +22,7 @@ import {
 
 const EXT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_DIR = path.join(EXT_DIR, "tools");
+const CONTEXT_WINDOW_EXTENSION = path.join(EXT_DIR, "child-context-window.ts");
 const BUILTIN_TOOLS = new Set(["read", "write", "edit", "bash", "grep", "find", "ls"]);
 const EXT_BASE = path.dirname(EXT_DIR);
 const CHILD_RUNTIME_EXTENSIONS = [
@@ -175,6 +177,9 @@ async function buildPiArgs(
 		if (tools.enabledTools.length > 0) args.push("--tools", tools.enabledTools.join(","));
 		else args.push("--no-tools");
 		for (const extensionPath of tools.extensionPaths) args.push("--extension", extensionPath);
+		if (launch.contextWindow !== undefined) {
+			args.push("--extension", CONTEXT_WINDOW_EXTENSION, `--${CONTEXT_WINDOW_FLAG}`, String(launch.contextWindow));
+		}
 
 		args = appendChildModelArgument(args, launch.model);
 		args = appendChildThinkingArgument(args, launch.thinkingLevel);

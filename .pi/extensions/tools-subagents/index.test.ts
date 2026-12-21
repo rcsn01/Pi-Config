@@ -170,7 +170,7 @@ describe("subagent extension interfaces", () => {
 			"command:subagents",
 			"tool:subagent",
 		]);
-		expect(harness.commands.get("subagents").description).toBe("View and configure subagent models and thinking levels");
+		expect(harness.commands.get("subagents").description).toBe("View and configure subagent models, thinking levels, and context windows");
 		expect(harness.tools.get("subagent")).toMatchObject({
 			name: "subagent",
 			label: "Subagent",

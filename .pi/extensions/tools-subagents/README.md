@@ -80,9 +80,9 @@ Paths are resolved against the child working directory. Leading `@` is accepted,
 
 For investigations, batch two or more independent requests first. Use a later batch only to fill an evidence gap. Keep the direct tools for one-off follow-ups, and do not repeat unchanged searches or excerpts.
 
-## Model and Thinking Configuration
+## Model, Thinking, and Context Configuration
 
-The subagent model and thinking configuration lives in the project-level `settings.json` under a top-level `subagents` key (alongside `compaction` and `uiModelSelector`):
+The subagent model, thinking, and context configuration lives in the project-level `settings.json` under a top-level `subagents` key (alongside `compaction` and `uiModelSelector`):
 
 ```json
 {
@@ -110,8 +110,8 @@ The subagent model and thinking configuration lives in the project-level `settin
 - `agentModels.<agent>` overrides `defaultModel` for that agent.
 - `defaultThinkingLevel` applies when an agent has no individual thinking override. Omit it to let Pi choose its default.
 - `agentThinkingLevels.<agent>` overrides the global thinking level for that agent.
-- `defaultContextWindow` is the intended context window (tokens) for agents without an individual override.
-- `agentContextWindows.<agent>` overrides the intended context window for one agent.
+- `defaultContextWindow` is the context window (tokens) for agents without an individual override. Omit it to use each model's own window.
+- `agentContextWindows.<agent>` overrides the context window for one agent.
 - Thinking levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`; the UI only offers levels supported by the selected model.
 - `main` means the main Pi session's active `provider/model` when the invocation is prepared, before it queues.
 - Legacy `default` remains accepted as an alias for `main`.
@@ -120,7 +120,7 @@ The subagent model and thinking configuration lives in the project-level `settin
 - Missing model configuration ultimately falls back to `main`.
 - Empty or malformed settings are configuration errors rather than silent fallbacks.
 
-The configured context window is stored, validated, and shown by `/subagents status` and `/subagents models`. Pi itself derives a child process's actual context window from the model's `contextWindow` in the model catalogue (`models.json`), which defaults to `128000` when a model declares none; pi exposes no per-launch context-window override, so the value here expresses the intended window and must match the underlying model's declared `contextWindow` to be enforced.
+Pi has no launch option for the context window, so the child loads `child-context-window.ts`, which replaces the model's window before the first prompt. The child then compacts at 80% of that window. A setting above the model's own window is capped at the model's window. As in the main session, a catalogue value of `128000` counts as undeclared and is treated as `256000`. The setting does not change the provider's real limit.
 
 Unknown fields inside `subagents` are preserved by slash-command updates. Direct edits to `settings.json` are read on subsequent launches. On first run after upgrading, a legacy `config.json` next to `index.ts` is automatically migrated into the `subagents` key and then deleted.
 
@@ -169,19 +169,25 @@ Only model identity is inherited from `main`. Configure thinking separately in `
 /subagents thinking all default
 /subagents thinking worker xhigh
 /subagents thinking worker inherit
+/subagents context all 200k
+/subagents context all default
+/subagents context worker 1m
+/subagents context worker inherit
 ```
 
-- `/subagents` opens the interactive configuration menu in TUI mode. The first menu shows **All subagents** plus every discovered subagent with its effective model and thinking level.
-- Selecting a target opens the searchable model picker, followed by a thinking-level picker tailored to the selected model.
-- Individual subagents offer model and thinking **Inherit** choices. **All subagents** offers **Pi default** thinking, which removes explicit thinking overrides.
-- After applying both selections, the refreshed menu stays open so more subagents can be adjusted; press Escape to close it. In non-TUI modes, bare `/subagents` falls back to status output.
-- `/subagents status` shows discovered agents, tools, missing tool extensions, missing mandatory runtime extensions, effective models, and effective thinking levels.
-- `/subagents models` shows global and individual model/thinking settings plus every effective assignment.
+- `/subagents` opens the interactive configuration menu in TUI mode. The first menu shows **All subagents** plus every discovered subagent with its effective model, thinking level, and context window.
+- Selecting a target opens the searchable model picker, followed by thinking-level and context-window pickers tailored to the selected model.
+- Individual subagents offer model, thinking, and context **Inherit** choices. **All subagents** offers **Pi default** thinking and context, which remove explicit overrides.
+- After applying the selections, the refreshed menu stays open so more subagents can be adjusted; press Escape to close it. In non-TUI modes, bare `/subagents` falls back to status output.
+- `/subagents status` shows discovered agents, tools, missing tool extensions, missing mandatory runtime extensions, effective models, effective thinking levels, and context windows.
+- `/subagents models` shows global and individual model/thinking/context settings plus every effective assignment.
 - `/subagents model` opens the same interactive menu in TUI mode.
 - `model all <model>` sets `defaultModel` and clears individual model overrides.
 - `model <agent> <model>` creates or replaces one model override; `inherit` removes it.
 - `thinking all <level>` sets `defaultThinkingLevel` and clears individual thinking overrides; `default` removes explicit thinking settings.
 - `thinking <agent> <level>` creates or replaces one thinking override; `inherit` removes it.
+- `context all <tokens>` sets `defaultContextWindow` and clears individual context overrides; `default` removes explicit context settings. Tokens accept `k` and `m` suffixes.
+- `context <agent> <tokens>` creates or replaces one context override; `inherit` removes it.
 
 Specific models entered through the command must be present in Pi's authenticated available-model catalogue. Invalid agents and unavailable models do not change the file. Successful changes update the `subagents` key in `settings.json` atomically through Pi's file-mutation queue and take effect without `/reload`.
 
@@ -192,6 +198,7 @@ Children are started with:
 ```text
 --model <provider/model>
 --thinking <level>        # only when explicitly configured
+--extension child-context-window.ts --subagent-context-window <tokens>  # only when configured
 ```
 
 `--model` selects the model used by that child. `--thinking` applies the configured thinking level; it is omitted for Pi-default behavior. Pi's separate `--models` option only scopes the catalogue used for model cycling; it does not select the child model.
@@ -202,11 +209,12 @@ This gives ephemeral children the same 80% compaction threshold and overflow rec
 
 ## UI
 
-`/subagents` opens a three-step configuration UI:
+`/subagents` opens a four-step configuration UI:
 
-1. Choose **All subagents** or one subagent from a menu displaying each effective model and thinking level.
+1. Choose **All subagents** or one subagent from a menu displaying each effective model, thinking level, and context window.
 2. Search and select `main`, an authenticated/scoped `provider/model`, or (for one subagent) `inherit`.
 3. Select a thinking level supported by that model, inherit the global setting, or use Pi's default behavior.
+4. Select a context window up to the model's maximum, inherit the global setting, or use Pi's default. Use `/subagents context` for other sizes.
 
 The default tool view shows agent status, resolved model, task preview, recent tools, duration, and tokens. Expand the tool result to see the complete task, output, errors, usage, and timing diagnostics. Completed runs split wall time into child startup, model/provider phases, tool execution, and unclassified time. `repo_query` time and query/operation counts appear as a labeled subset of tool time. Concurrent tool intervals count once, so the categories do not exceed total wall time.
 
@@ -307,6 +315,7 @@ tools-subagents/
 ├── config.ts                # Configuration storage, validation, and launch resolution
 ├── launch-preparation.ts    # Agent validation and resolved child requests
 ├── child-execution.ts       # Child tool admission, launch arguments, process lifetime, observation, abort, and cleanup
+├── child-context-window.ts # Child-only extension that applies the configured context window
 ├── child-event-ingestion.ts # Stdout framing, event state, usage, timing input, and terminal results
 ├── subagent-execution.ts    # Prepared execution, ordered results, and task-state snapshots
 ├── execution-scheduler.ts   # Shared FIFO child-process budget

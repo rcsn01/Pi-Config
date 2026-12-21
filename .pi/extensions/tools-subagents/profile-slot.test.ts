@@ -11,9 +11,9 @@ describe("subagents Profile model slot", () => {
 				defaultContextWindow: 256000,
 				agentModels: { explorer: "openai/gpt-6.1-sol" },
 				agentThinkingLevels: { explorer: "high", worker: "medium" },
-				agentContextWindows: { explorer: 256000 },
+				agentContextWindows: { explorer: 256000, researcher: 128000 },
 			},
-		})).toBe("anthropic/claude-opus-5-5 · low · 256K context · 2 agent overrides");
+		})).toBe("anthropic/claude-opus-5-5 · low · 256K context · 3 agent overrides");
 	});
 
 	it("rejects a non-object namespace", () => {

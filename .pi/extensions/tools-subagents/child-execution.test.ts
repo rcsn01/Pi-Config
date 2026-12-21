@@ -256,6 +256,26 @@ describe("Subagent child execution", () => {
 		await promise;
 	});
 
+	it("passes a configured context window through the child extension flag", async () => {
+		const spawn = spawnHarness();
+		const execution = createSubagentChildExecution({ spawnProcess: spawn.spawnProcess, tempRoot: tempRoot() });
+		const promise = execution.execute({
+			agent: agent({ tools: ["read"] }),
+			task: "inspect",
+			cwd: "/workspace",
+			launch: { model: "openai/test-model", contextWindow: 200000 },
+		});
+		await waitForProcess(spawn.processes);
+		const [, args] = spawn.spawnProcess.mock.calls[0];
+		expect(extensionArguments(args)).toEqual([
+			SESSION_COMPACTION_PATH,
+			path.join(EXT_DIR, "child-context-window.ts"),
+		]);
+		expect(args[args.indexOf("--subagent-context-window") + 1]).toBe("200000");
+		spawn.processes[0].emit("close", 0);
+		await promise;
+	});
+
 	it("builds the child command and returns output from split stdout chunks", async () => {
 		const spawn = spawnHarness();
 		const execution = createSubagentChildExecution({ spawnProcess: spawn.spawnProcess, tempRoot: tempRoot() });

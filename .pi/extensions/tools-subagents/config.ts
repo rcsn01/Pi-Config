@@ -57,7 +57,7 @@ export interface ResolveLaunchBatchRequest {
 export interface ResolvedSubagentAssignment {
 	/** Canonical selected setting before `main` becomes a concrete model. */
 	modelSetting: string;
-	/** Resolved launch fields; contextWindow remains descriptive metadata. */
+	/** Resolved launch fields; the child caps contextWindow at its model's own window. */
 	launch: ResolvedLaunchConfiguration;
 }
 
@@ -76,17 +76,23 @@ export type SubagentThinkingEdit =
 	| { readonly kind: "inherit" }
 	| { readonly kind: "default" };
 
+export type SubagentContextEdit =
+	| { readonly kind: "set"; readonly contextWindow: number }
+	| { readonly kind: "inherit" }
+	| { readonly kind: "default" };
+
 /** Direct stored model choice for one assignment target; a read result, never persisted. */
 export type SubagentAssignmentModelSelection =
 	| { readonly kind: "default" }
 	| { readonly kind: "inherit" }
 	| { readonly kind: "set"; readonly setting: string };
 
-/** One semantic model/thinking edit; the same value is previewed and committed. */
+/** One semantic model/thinking/context edit; the same value is previewed and committed. */
 export interface SubagentAssignmentEdit {
 	readonly target: SubagentAssignmentTarget;
 	readonly model?: SubagentModelEdit;
 	readonly thinking?: SubagentThinkingEdit;
+	readonly context?: SubagentContextEdit;
 }
 
 /** Discriminated target so an individual selection always carries its matching AgentConfig. */
@@ -420,13 +426,42 @@ export function parseSubagentThinkingEdit(target: SubagentAssignmentTarget, valu
 	return { target, thinking: { kind: "set", level: normalizeThinkingLevel(level, `thinking level for ${targetName(target)}`) } };
 }
 
-/** Parse both raw words into one combined edit (used by the interactive flow). */
+/** Parse a token count such as `200000`, `200k`, or `1m`. */
+function parseContextWindowTokens(value: string, label: string): number {
+	const match = value.match(/^(\d+(?:\.\d+)?)([km]?)$/);
+	const scale = match?.[2] === "m" ? 1_000_000 : match?.[2] === "k" ? 1_000 : 1;
+	const tokens = match ? Number(match[1]) * scale : Number.NaN;
+	// Rounding only absorbs floating-point error from a suffix; bare fractions stay invalid.
+	const contextWindow = scale === 1 ? tokens : Math.round(tokens);
+	if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) {
+		throw new Error(`Subagent ${label} must be a positive token count such as 200000, 200k, or 1m.`);
+	}
+	return contextWindow;
+}
+
+/** Parse one raw context window word into a context edit; "default" and "inherit" are direct keywords. */
+export function parseSubagentContextEdit(target: SubagentAssignmentTarget, value: string): SubagentAssignmentEdit {
+	const setting = value.trim().toLowerCase();
+	if (setting === "default") return { target, context: { kind: "default" } };
+	if (setting === "inherit") return { target, context: { kind: "inherit" } };
+	return {
+		target,
+		context: { kind: "set", contextWindow: parseContextWindowTokens(setting, `context window for ${targetName(target)}`) },
+	};
+}
+
+/** Parse all raw words into one combined edit (used by the interactive flow). */
 export function parseSubagentAssignmentEdit(
 	target: SubagentAssignmentTarget,
 	modelValue: string,
 	thinkingValue: string,
+	contextValue: string,
 ): SubagentAssignmentEdit {
-	return { ...parseSubagentModelEdit(target, modelValue), thinking: parseSubagentThinkingEdit(target, thinkingValue).thinking };
+	return {
+		...parseSubagentModelEdit(target, modelValue),
+		thinking: parseSubagentThinkingEdit(target, thinkingValue).thinking,
+		context: parseSubagentContextEdit(target, contextValue).context,
+	};
 }
 
 /**
@@ -487,13 +522,14 @@ export function applySubagentAssignmentEdit(
 	document: unknown,
 	edit: SubagentAssignmentEdit,
 ): Record<string, unknown> {
-	if (!edit.model && !edit.thinking) {
-		throw new Error("Subagent assignment edit must include a model or thinking change.");
+	if (!edit.model && !edit.thinking && !edit.context) {
+		throw new Error("Subagent assignment edit must include a model, thinking, or context change.");
 	}
 	const next: Record<string, unknown> = { ...requireDocument(document) };
 	const parsed = parseModelConfiguration(next);
 	let agentModels = { ...parsed.agentModels };
 	let agentThinkingLevels = { ...parsed.agentThinkingLevels };
+	const agentContextWindows = { ...parsed.agentContextWindows };
 	const target = requireAssignmentTarget(edit.target);
 
 	if (edit.model) {
@@ -559,6 +595,36 @@ export function applySubagentAssignmentEdit(
 				break;
 			default:
 				throw new Error(`Unknown subagent thinking edit kind: ${String((edit.thinking as { kind?: unknown }).kind)}.`);
+		}
+	}
+
+	if (edit.context) {
+		switch (edit.context.kind) {
+			case "set": {
+				const contextWindow = validateContextWindow(
+					edit.context.contextWindow,
+					target.kind === "all" ? "default context window" : `context window for ${target.name}`,
+				);
+				if (target.kind === "all") {
+					next.defaultContextWindow = contextWindow;
+					next.agentContextWindows = {};
+				} else {
+					next.agentContextWindows = { ...agentContextWindows, [target.name]: contextWindow };
+				}
+				break;
+			}
+			case "default":
+				if (target.kind !== "all") throw new Error('Context window "default" applies only to all subagents.');
+				delete next.defaultContextWindow;
+				next.agentContextWindows = {};
+				break;
+			case "inherit":
+				if (target.kind !== "agent") throw new Error('Context window "inherit" applies only to an individual agent.');
+				delete agentContextWindows[target.name];
+				next.agentContextWindows = agentContextWindows;
+				break;
+			default:
+				throw new Error(`Unknown subagent context edit kind: ${String((edit.context as { kind?: unknown }).kind)}.`);
 		}
 	}
 

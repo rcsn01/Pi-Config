@@ -546,7 +546,7 @@ describe("subagent assignment edits", () => {
 		await expectEditRejected(
 			'{"subagents":{"defaultModel":"main"}}',
 			{ target: { kind: "all" } },
-			/Subagent assignment edit must include a model or thinking change/,
+			/Subagent assignment edit must include a model, thinking, or context change/,
 		);
 	});
 
@@ -725,11 +725,12 @@ describe("subagent assignment edit parsing", () => {
 			.toThrow("Subagent thinking level for worker must be one of: off, minimal, low, medium, high, xhigh, max.");
 	});
 
-	it("combines both fields into one edit for the interactive flow", () => {
-		expect(parseSubagentAssignmentEdit({ kind: "all" }, "main", "high")).toEqual({
+	it("combines all fields into one edit for the interactive flow", () => {
+		expect(parseSubagentAssignmentEdit({ kind: "all" }, "main", "high", "1.1m")).toEqual({
 			target: { kind: "all" },
 			model: { kind: "set", setting: "main" },
 			thinking: { kind: "set", level: "high" },
+			context: { kind: "set", contextWindow: 1_100_000 },
 		});
 	});
 });
