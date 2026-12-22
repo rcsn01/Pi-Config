@@ -82,9 +82,17 @@ const NETWORK_COMMAND_PATTERNS = [
 	/\bhost\b/,
 	/\bping\b/,
 	/\btraceroute\b/,
-	/\bnpx\s+(?!-).*\b/,
-	/\bopen\b/,
+	// The desktop opener, not a call such as Python's `open(path)` or a method such as `fs.open`.
+	/(?<![\w.-])open(?=\s+[^\s=(])/,
 	/\bxdg-open\b/,
+	// Calls connected services (Slack, Outlook, Jira) from the shell.
+	/\bmcpx\b/,
+	// Scripts that use the network from inside an interpreter.
+	/\b(?:import|from)\s+(?:requests|httpx|aiohttp|urllib3?|http\.client|socket|smtplib|ftplib|websockets?|slack_sdk|boto3)\b/,
+	/\b(?:requests|httpx)\.(?:get|post|put|patch|delete|head|request)\s*\(/,
+	/\burllib\.request\b/,
+	/["'](?:node:)?(?:https?|net|tls|dgram|undici|axios)["']/,
+	/["']https?:\/\/(?!localhost\b|127\.0\.0\.1\b|\[::1\])/,
 ];
 
 const GITHUB_SNAPSHOT_HELPER_PATH = ".pi/skills/github-repo-explorer/scripts/github-repo-snapshot.mjs";
@@ -287,11 +295,50 @@ export function githubRepositorySnapshotOperation(command: string, cwd = process
 	}
 }
 
+/** Whether npx, run in `dir`, finds `tool` in the project instead of downloading it. */
+function isInstalledNpxTool(tool: string, dir: string): boolean {
+	if (!/^[\w-][\w.-]*$/.test(tool)) return false;
+	// npx uses the nearest directory with a package.json or node_modules.
+	for (let current = dir; ; current = path.dirname(current)) {
+		if (fs.existsSync(path.join(current, "node_modules")) || fs.existsSync(path.join(current, "package.json"))) {
+			return fs.existsSync(path.join(current, "node_modules", ".bin", tool));
+		}
+		if (current === path.dirname(current)) return false;
+	}
+}
+
+/**
+ * True when any `npx` in the command may download a package. Follows plain
+ * `cd` steps to find the project npx runs in. A directory it cannot work out,
+ * such as one from a variable, counts as a possible download.
+ */
+function mayDownloadWithNpx(command: string, cwd: string): boolean {
+	let dir: string | undefined = cwd;
+	const outer: Array<string | undefined> = [];
+	for (const token of command.split(/([;&|\n()])/)) {
+		if (token === "(") outer.push(dir);
+		else if (token === ")") dir = outer.pop();
+		const change = /^\s*(?:cd|pushd|popd)\b\s*(.*?)\s*$/.exec(token);
+		if (change) {
+			const target = change[1]!.replace(/^(["'])(.*)\1$/, "$2");
+			dir = dir !== undefined && /^[\w./@+-]+$/.test(target) && target !== "-" ? path.resolve(dir, target) : undefined;
+		}
+		for (const match of token.matchAll(/\bnpx\s+(\S+)/g)) {
+			const argument = match[1]!;
+			if (/^(?:-y|--yes|-p|--package|-c|--call)(?:=|$)/.test(argument)) return true;
+			if (argument.startsWith("-")) continue;
+			if (dir === undefined || !isInstalledNpxTool(argument, dir)) return true;
+		}
+	}
+	return false;
+}
+
 export function isNetworkCommand(command: string, cwd = process.cwd()): boolean {
 	const normalized = normalizeShellCommand(command);
 	const snapshotOperation = githubRepositorySnapshotOperation(normalized, cwd);
 	const malformedSnapshotCommand = mentionsGithubRepositorySnapshotHelper(normalized) && snapshotOperation === undefined;
-	return snapshotOperation === "acquire" || malformedSnapshotCommand || NETWORK_COMMAND_PATTERNS.some((re) => re.test(normalized));
+	return snapshotOperation === "acquire" || malformedSnapshotCommand || NETWORK_COMMAND_PATTERNS.some((re) => re.test(normalized))
+		|| mayDownloadWithNpx(normalized, cwd);
 }
 
 // ── Shell classification exports ───────────────────────────────────────

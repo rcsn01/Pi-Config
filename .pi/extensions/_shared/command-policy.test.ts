@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	evaluateExecPolicy,
+	isNetworkCommand,
 	loadExecPolicy,
 	loadExecPolicyLayers,
 	saveExecPolicy,
@@ -131,5 +132,59 @@ describe("exec policy layers", () => {
 			execPolicy: { rules: [PROJECT_RULE] },
 		});
 		expect(loadExecPolicyLayers({ cwd, projectTrusted: true }).project).toEqual([PROJECT_RULE]);
+	});
+});
+
+describe("network command detection", () => {
+	it.each([
+		"open https://example.com",
+		"cd site && open index.html",
+		'bash -c "open https://example.com"',
+		"M=/opt/bin/mcpx\n$M call Slack__search '{}' > out.json",
+		"python3 -c 'import requests'",
+		"python3 - <<'EOF'\nfrom urllib import request\nEOF",
+		"python3 -c 'import urllib.request'",
+		`node -e 'require("https").get(target)'`,
+		`node -e 'load("https://example.com/data")'`,
+	])("detects %j", (command) => {
+		expect(isNetworkCommand(command, "/")).toBe(true);
+	});
+
+	it.each([
+		"python3 -c 'print(open(\"notes.txt\").read())'",
+		"python3 - <<'EOF'\nwith open (path) as f:\n    f.read()\nEOF",
+		"node -e 'fs.open(path, done)'",
+		"rg -n 'requests' src",
+		`node -e 'load("http://localhost:3000/data")'`,
+	])("ignores %j", (command) => {
+		expect(isNetworkCommand(command, "/")).toBe(false);
+	});
+
+	it("treats npx as network use only when it may download the tool", () => {
+		const root = project();
+		const app = path.join(root, "app");
+		fs.mkdirSync(path.join(app, "src"), { recursive: true });
+		fs.mkdirSync(path.join(app, "node_modules", ".bin"), { recursive: true });
+		fs.writeFileSync(path.join(app, "node_modules", ".bin", "vitest"), "");
+
+		for (const command of [
+			"cd app && npx vitest run",
+			"cd app/src; npx vitest run | tail -5",
+			"(cd app; npx vitest run)",
+			`cd "${app}" && npx vitest run`,
+		]) expect(isNetworkCommand(command, root), command).toBe(false);
+		expect(isNetworkCommand("npx vitest run", app)).toBe(false);
+
+		for (const command of [
+			"npx vitest run",
+			"cd app && npx cowsay hi",
+			"cd app && npx vitest@latest run",
+			"cd app && npx -y vitest run",
+			"cd app && npx vitest run && npx cowsay hi",
+			"cd app && cd .. && npx vitest run",
+			"(cd app; true); npx vitest run",
+			"cd $APP && npx vitest run",
+			"cd app && npx ../../outside",
+		]) expect(isNetworkCommand(command, root), command).toBe(true);
 	});
 });
