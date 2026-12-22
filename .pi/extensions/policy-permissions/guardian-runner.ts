@@ -52,6 +52,7 @@ import {
 	guardianClassificationToolContract,
 	settleGuardianResponse,
 } from "./guardian-verdict.ts";
+import { guardianCacheExtension } from "./guardian-cache.ts";
 import { guardianObserverExtension, runWithGuardianObservation } from "./guardian-observer.ts";
 import type { GuardianSettings } from "./guardian-settings.ts";
 import type { GuardianReviewRequest } from "./guardian-evidence.ts";
@@ -254,7 +255,11 @@ async function createGuardianSession(
 		agentDir: getAgentDir(),
 		noExtensions: true,
 		noSkills: true,
-		extensionFactories: [{ name: "guardian-analysis-observer", factory: guardianObserverExtension, hidden: true }],
+		extensionFactories: [
+			// First, so the observer records the payload that is sent.
+			{ name: "guardian-cache", factory: guardianCacheExtension, hidden: true },
+			{ name: "guardian-analysis-observer", factory: guardianObserverExtension, hidden: true },
+		],
 		systemPromptOverride: () => definition.systemPrompt,
 		appendSystemPromptOverride: () => [],
 		agentsFilesOverride: () => ({ agentsFiles: [] }),
