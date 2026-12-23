@@ -90,6 +90,29 @@ export class PastedImageRegistry {
 		return found;
 	}
 
+	/** Where known placeholders are in `text`. */
+	placeholderRanges(text: string): { start: number; end: number }[] {
+		return [...text.matchAll(TOKEN)]
+			.filter((match) => this.images.has(Number(match[1])))
+			.map((match) => ({ start: match.index, end: match.index + match[0].length }));
+	}
+
+	/**
+	 * The known image whose placeholder in `line` contains or touches the
+	 * cursor. Between two adjacent placeholders, the one under the cursor wins.
+	 */
+	atCursor(line: string, col: number): PastedImage | undefined {
+		let endingAtCursor: PastedImage | undefined;
+		for (const match of line.matchAll(TOKEN)) {
+			const image = this.images.get(Number(match[1]));
+			const end = match.index + match[0].length;
+			if (!image || col < match.index || col > end) continue;
+			if (col < end) return image;
+			endingAtCursor = image;
+		}
+		return endingAtCursor;
+	}
+
 	/**
 	 * Prepare submitted text. With image support, placeholders stay in the
 	 * text and the images are attached in placeholder order. Without it, each

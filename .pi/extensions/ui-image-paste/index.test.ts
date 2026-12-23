@@ -9,14 +9,22 @@ import {
 	type TUI,
 } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getEditorInsertTransformer, ModelCommandRoutingEditor } from "../_shared/editor-slot.ts";
+import { getEditorAtomicRangeFinder, getEditorInsertTransformer, ModelCommandRoutingEditor } from "../_shared/editor-slot.ts";
 import imagePasteExtension from "./index.ts";
 
 const PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 function createPi() {
 	const handlers = new Map<string, (event: any, ctx: any) => Promise<any>>();
-	const pi = { on: (name: string, handler: any) => handlers.set(name, handler) };
+	const pi = {
+		on: (name: string, handler: any) => {
+			const previous = handlers.get(name);
+			handlers.set(name, async (event, ctx) => {
+				await previous?.(event, ctx);
+				return handler(event, ctx);
+			});
+		},
+	};
 	imagePasteExtension(pi as any);
 	return handlers;
 }
@@ -80,13 +88,69 @@ describe("image paste extension", () => {
 		expect(editor.getText()).toBe(`!open ${path}`);
 	});
 
-	it("shows a preview widget above the editor that tracks the draft", async () => {
+	describe("placeholders behave as one character", () => {
+		const BACKSPACE = "\x7f";
+		const DELETE = "\x1b[3~";
+		const LEFT = "\x1b[D";
+		const RIGHT = "\x1b[C";
+		const HOME = "\x01";
+		const DELETE_WORD = "\x17";
+		const WORD_LEFT = "\x1bb";
+		const WORD_RIGHT = "\x1bf";
+		const UNDO = "\x1f";
+		const press = (...keys: string[]) => keys.forEach((key) => editor.handleInput(key));
+
+		beforeEach(async () => {
+			await startSession();
+			editor.insertTextAtCursor(pasteFile());
+			editor.insertTextAtCursor(pasteFile());
+		});
+
+		it("deletes a whole placeholder with backspace and delete, and undo restores it", () => {
+			press(BACKSPACE);
+			expect(editor.getText()).toBe("[image #1]");
+			press(UNDO);
+			expect(editor.getText()).toBe("[image #1][image #2]");
+			press(HOME, DELETE);
+			expect(editor.getText()).toBe("[image #2]");
+		});
+
+		it("steps over placeholders with the arrow keys", () => {
+			press(LEFT);
+			expect(editor.getCursor().col).toBe(10);
+			press(LEFT);
+			expect(editor.getCursor().col).toBe(0);
+			press(RIGHT, "x");
+			expect(editor.getText()).toBe("[image #1]x[image #2]");
+		});
+
+		it("takes one placeholder at a time in word movement and deletion", () => {
+			press(WORD_LEFT);
+			expect(editor.getCursor().col).toBe(10);
+			press(WORD_LEFT);
+			expect(editor.getCursor().col).toBe(0);
+			press(WORD_RIGHT);
+			expect(editor.getCursor().col).toBe(10);
+			press(WORD_RIGHT);
+			expect(editor.getCursor().col).toBe(20);
+			press(DELETE_WORD);
+			expect(editor.getText()).toBe("[image #1]");
+			press(".", DELETE_WORD);
+			expect(editor.getText()).toBe("[image #1]");
+			press(" ", DELETE_WORD);
+			expect(editor.getText()).toBe("");
+		});
+
+		it("leaves a typed placeholder without an image editable", () => {
+			editor.setText("[image #9]");
+			press(BACKSPACE);
+			expect(editor.getText()).toBe("[image #9");
+		});
+	});
+
+	it("mounts the preview widget", async () => {
 		await startSession();
 		expect(setWidget).toHaveBeenCalledWith("ui-image-paste", expect.any(Function));
-		const preview = setWidget.mock.calls[0]![1]({}, { fg: (_c: string, text: string) => text });
-		expect(preview.render(60)).toEqual([]);
-		editor.insertTextAtCursor(pasteFile());
-		expect(preview.render(60)[0]).toBe(" [image #1] png · 1×1");
 	});
 
 	it("attaches pasted images on submit for image-capable models", async () => {
@@ -122,7 +186,9 @@ describe("image paste extension", () => {
 
 		await startSession();
 		expect(getEditorInsertTransformer()).toBeDefined();
+		expect(getEditorAtomicRangeFinder()).toBeDefined();
 		await handlers.get("session_shutdown")!({}, {});
 		expect(getEditorInsertTransformer()).toBeUndefined();
+		expect(getEditorAtomicRangeFinder()).toBeUndefined();
 	});
 });

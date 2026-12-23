@@ -1,8 +1,8 @@
 /**
  * Pasted-image placeholders: Ctrl+V on a clipboard image inserts
- * `[image #N]` instead of Pi's temp-file path, a small preview of every image
- * in the draft sits above the editor, and on submit the images are attached
- * to the message.
+ * `[image #N]` instead of Pi's temp-file path, a preview appears at the bottom
+ * right while the text cursor is on or next to a placeholder, and on submit
+ * the images are attached to the message.
  *
  * Design notes:
  * - Pi saves a pasted clipboard image to `<tmpdir>/pi-clipboard-<uuid>.<ext>`
@@ -14,8 +14,9 @@
  * - Previously Pi sent only the path, so a model saw the image only if it
  *   read the file. Now the image is attached when the current model accepts
  *   images; otherwise each placeholder is replaced by its path as before.
- * - The preview reads the editor text on each render, so deleting a
- *   placeholder removes its preview. Bash-mode (`!`) drafts keep raw paths.
+ * - The editor treats a placeholder as one character, so it is deleted as a
+ *   whole. Typed text such as `[image #9]` without an image stays ordinary text.
+ * - Bash-mode (`!`) drafts keep raw paths.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -38,6 +39,7 @@ function showImagesSetting(pi: ExtensionAPI): boolean {
 export default function imagePasteExtension(pi: ExtensionAPI): void {
 	const lifetime = createSessionEditorLifetime(pi);
 	let registry = new PastedImageRegistry();
+	let preview: PastedImagePreview | undefined;
 
 	pi.on("session_start", async (event, ctx) => {
 		registry = new PastedImageRegistry();
@@ -48,13 +50,23 @@ export default function imagePasteExtension(pi: ExtensionAPI): void {
 			id: WIDGET_KEY,
 			insertTextTransformer: (text) =>
 				ctx.ui.getEditorText().trimStart().startsWith("!") ? text : sessionRegistry.placeholderFor(text),
+			atomicRangeFinder: (text) => sessionRegistry.placeholderRanges(text),
 		});
-		ctx.ui.setWidget(WIDGET_KEY, (_tui, theme) => new PastedImagePreview({
-			registry: sessionRegistry,
-			theme,
-			getDraft: () => ctx.ui.getEditorText(),
-			showImages: () => showImagesSetting(pi),
-		}));
+		ctx.ui.setWidget(WIDGET_KEY, (tui, theme) => {
+			preview?.dispose();
+			preview = new PastedImagePreview({
+				tui,
+				registry: sessionRegistry,
+				theme,
+				showImages: () => showImagesSetting(pi),
+			});
+			return preview;
+		});
+	});
+
+	pi.on("session_shutdown", async () => {
+		preview?.dispose();
+		preview = undefined;
 	});
 
 	pi.on("input", async (event, ctx) => {

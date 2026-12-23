@@ -39,6 +39,10 @@
  *   programmatic insertions through it. Pi inserts clipboard pastes (copied
  *   file paths, pasted-image temp paths, text) this way; ui-image-paste uses
  *   it to replace pasted-image paths with `[image #N]` placeholders.
+ * - Atomic text: one optional `EditorAtomicRangeFinder` lives in the same
+ *   registry. `ModelCommandRoutingEditor` treats each range it returns as one
+ *   character for cursor movement, deletion and wrapping; ui-image-paste uses
+ *   it so a placeholder cannot be broken by editing inside it.
  *
  * The only remaining external editor swap is the synchronous Plan Review
  * command bridge: it installs and restores the slot around a single
@@ -52,6 +56,7 @@ import {
 	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { EditorComponent, EditorTheme, TUI } from "@earendil-works/pi-tui";
+import { mergeAtomicRanges, type SegmentMode, type TextRange, type TextSegment } from "./atomic-segments.ts";
 import { reapplyThinkingBorder } from "./editor-border.ts";
 
 export type EditorFactory = (
@@ -76,6 +81,9 @@ export type EditorInputHandler = (data: string, editor: EditorComponent) => bool
  */
 export type EditorInsertTransformer = (text: string) => string;
 
+/** Finds the parts of `text` the editor treats as one character, sorted and without overlaps. */
+export type EditorAtomicRangeFinder = (text: string) => readonly TextRange[];
+
 /** Parse a standalone, single-line /model invocation without rewriting it. */
 export function parseModelCommand(text: string): string | undefined {
 	const command = text.trim();
@@ -99,6 +107,7 @@ export interface SessionEditorContribution {
 	modelCommandHandler?: ModelCommandHandler;
 	editorInputHandler?: EditorInputHandler;
 	insertTextTransformer?: EditorInsertTransformer;
+	atomicRangeFinder?: EditorAtomicRangeFinder;
 }
 
 export interface SessionEditorLifetime {
@@ -135,6 +144,7 @@ interface EditorSlotRegistry {
 	editorInputHandlerEntry?: HandlerEntry<EditorInputHandler>;
 	insertTextTransformer?: EditorInsertTransformer;
 	insertTextTransformerEntry?: HandlerEntry<EditorInsertTransformer>;
+	atomicRangeFinderEntry?: HandlerEntry<EditorAtomicRangeFinder>;
 	contributions: Map<string, ContributionEntry>;
 	nextOrder: number;
 	flushTimer?: ReturnType<typeof setTimeout>;
@@ -159,6 +169,10 @@ export function getEditorInputHandler(): EditorInputHandler | undefined {
 
 export function getEditorInsertTransformer(): EditorInsertTransformer | undefined {
 	return getRegistry().insertTextTransformer;
+}
+
+export function getEditorAtomicRangeFinder(): EditorAtomicRangeFinder | undefined {
+	return getRegistry().atomicRangeFinderEntry?.handler;
 }
 
 // -------------------------------------------------------- wave coordination ---
@@ -231,6 +245,7 @@ function establishSessionWave(sessionToken: SessionStartEvent): EditorSlotRegist
 	registry.editorInputHandlerEntry = undefined;
 	registry.insertTextTransformer = undefined;
 	registry.insertTextTransformerEntry = undefined;
+	registry.atomicRangeFinderEntry = undefined;
 	registry.activeSessionToken = sessionToken;
 	return registry;
 }
@@ -242,6 +257,7 @@ interface OwnedRegistration {
 	modelCommandHandler?: HandlerEntry<ModelCommandHandler>;
 	editorInputHandler?: HandlerEntry<EditorInputHandler>;
 	insertTextTransformer?: HandlerEntry<EditorInsertTransformer>;
+	atomicRangeFinder?: HandlerEntry<EditorAtomicRangeFinder>;
 }
 
 function detachModelHandler(entry: HandlerEntry<ModelCommandHandler>): void {
@@ -265,6 +281,11 @@ function detachInsertTransformer(entry: HandlerEntry<EditorInsertTransformer>): 
 	if (registry.insertTextTransformer === entry.handler) registry.insertTextTransformer = undefined;
 }
 
+function detachAtomicRangeFinder(entry: HandlerEntry<EditorAtomicRangeFinder>): void {
+	const registry = getRegistry();
+	if (registry.atomicRangeFinderEntry === entry) registry.atomicRangeFinderEntry = undefined;
+}
+
 function detachHandlerForId(id: string): void {
 	const registry = getRegistry();
 	if (registry.modelCommandHandlerEntry?.registrationId === id) {
@@ -275,6 +296,9 @@ function detachHandlerForId(id: string): void {
 	}
 	if (registry.insertTextTransformerEntry?.registrationId === id) {
 		detachInsertTransformer(registry.insertTextTransformerEntry);
+	}
+	if (registry.atomicRangeFinderEntry?.registrationId === id) {
+		detachAtomicRangeFinder(registry.atomicRangeFinderEntry);
 	}
 }
 
@@ -293,6 +317,7 @@ function removeForReplacement(
 	if (previous?.modelCommandHandler) detachModelHandler(previous.modelCommandHandler);
 	if (previous?.editorInputHandler) detachEditorInputHandler(previous.editorInputHandler);
 	if (previous?.insertTextTransformer) detachInsertTransformer(previous.insertTextTransformer);
+	if (previous?.atomicRangeFinder) detachAtomicRangeFinder(previous.atomicRangeFinder);
 	if (previous?.editor && detachEditorContribution(previous.editor)) {
 		removedEditors.push(previous.editor);
 	}
@@ -327,6 +352,7 @@ function disposeOwnedRegistration(owned: OwnedRegistration): void {
 	if (owned.modelCommandHandler) detachModelHandler(owned.modelCommandHandler);
 	if (owned.editorInputHandler) detachEditorInputHandler(owned.editorInputHandler);
 	if (owned.insertTextTransformer) detachInsertTransformer(owned.insertTextTransformer);
+	if (owned.atomicRangeFinder) detachAtomicRangeFinder(owned.atomicRangeFinder);
 	if (!owned.editor) return;
 
 	const removed = detachEditorContribution(owned.editor);
@@ -335,7 +361,7 @@ function disposeOwnedRegistration(owned: OwnedRegistration): void {
 	reconcileEditorRemoval(owned.editor);
 }
 
-/** Own one adapter's Session editor, model-handler, input-handler, and insert-transformer registration. */
+/** Own one adapter's Session editor, model-handler, input-handler, insert-transformer, and atomic-range registration. */
 export function createSessionEditorLifetime(
 	pi: Pick<ExtensionAPI, "on">,
 ): SessionEditorLifetime {
@@ -354,7 +380,8 @@ export function createSessionEditorLifetime(
 				!contribution.editor &&
 				!contribution.modelCommandHandler &&
 				!contribution.editorInputHandler &&
-				!contribution.insertTextTransformer
+				!contribution.insertTextTransformer &&
+				!contribution.atomicRangeFinder
 			) {
 				throw new TypeError("SessionEditorLifetime.install() requires an Editor or handler contribution");
 			}
@@ -395,6 +422,13 @@ export function createSessionEditorLifetime(
 					sessionToken: event,
 				}
 				: undefined;
+			const atomicRangeFinder = contribution.atomicRangeFinder
+				? {
+					registrationId: contribution.id,
+					handler: contribution.atomicRangeFinder,
+					sessionToken: event,
+				}
+				: undefined;
 
 			if (editor) registry.contributions.set(contribution.id, editor);
 			if (modelCommandHandler) {
@@ -409,6 +443,7 @@ export function createSessionEditorLifetime(
 				registry.insertTextTransformer = insertTextTransformer.handler;
 				registry.insertTextTransformerEntry = insertTextTransformer;
 			}
+			if (atomicRangeFinder) registry.atomicRangeFinderEntry = atomicRangeFinder;
 			current = {
 				id: contribution.id,
 				sessionToken: event,
@@ -416,6 +451,7 @@ export function createSessionEditorLifetime(
 				modelCommandHandler,
 				editorInputHandler,
 				insertTextTransformer,
+				atomicRangeFinder,
 			};
 
 			if (editor) {
@@ -451,6 +487,21 @@ export class ModelCommandRoutingEditor extends CustomEditor {
 		super(tui, theme, keybindings);
 		this.routingKeybindings = keybindings;
 		this.modelCommandHandler = modelCommandHandler;
+		this.installAtomicRanges();
+	}
+
+	/**
+	 * Every editor operation splits text through pi-tui's `segment`, which is
+	 * TypeScript-private, so it is wrapped on the instance. If a Pi update
+	 * removes it, the ranges become ordinary text again.
+	 */
+	private installAtomicRanges(): void {
+		type Segment = (text: string, mode: SegmentMode) => Iterable<TextSegment>;
+		const host = this as unknown as { segment?: Segment };
+		const segment = host.segment;
+		if (typeof segment !== "function") return;
+		host.segment = (text, mode) =>
+			mergeAtomicRanges(segment.call(this, text, mode), text, getEditorAtomicRangeFinder()?.(text) ?? [], mode);
 	}
 
 	override handleInput(data: string): void {

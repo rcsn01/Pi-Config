@@ -73,4 +73,17 @@ describe("PastedImageRegistry", () => {
 	it("leaves text without known placeholders alone", () => {
 		expect(registry().resolve("type [image #1] literally", true)).toBeUndefined();
 	});
+
+	it("finds the placeholder on or next to the cursor", () => {
+		const registry = new PastedImageRegistry(() => Buffer.from("x"), "/tmp/pi-test");
+		for (const index of [1, 2]) {
+			registry.placeholderFor(`/tmp/pi-test/pi-clipboard-0f8fad5b-d9cb-469f-a165-70867728950${index}.png`);
+		}
+		const at = (line: string, col: number) => registry.atCursor(line, col)?.number;
+		const line = "a [image #1][image #2] [image #9]";
+		expect([1, 2, 7, 11].map((col) => at(line, col))).toEqual([undefined, 1, 1, 1]);
+		expect(at(line, 12)).toBe(2); // between both: the cursor block covers #2
+		expect(at(line, 22)).toBe(2);
+		expect(at(line, 26)).toBeUndefined(); // unknown number
+	});
 });
