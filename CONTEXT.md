@@ -318,9 +318,18 @@ belongs in a code comment or the extension's README.
   Read the status to find out how a run ended. Don't infer it from the exit
   code or error text.
 - **Subagent child execution module.** Starts and runs one subagent's child pi
-  process. It sets the child's tools and extensions, writes the task to a
-  private file, reads the child's JSON events, and cleans up however the child
-  exits.
+  process. It sets the child's tools and extensions, hands it the task, reads
+  its JSON events, and cleans up however the child exits. Background children
+  run in RPC mode so the user can message them. Foreground ones are one-shot.
+- **Subagent conversation.** The transcript of one background subagent, plus
+  the user's messages to it. A message steers a working agent or reopens a
+  finished one. A reply after the run finished never changes the run's result.
+- **Agent terminal.** A background subagent running as a full pi in a hidden
+  terminal. The user's screen connects to it while main keeps running. The
+  subagent's own `terminal-bridge.ts` reports events to main over a pipe.
+- **Agent list.** The lines beneath the footer showing background subagents.
+  `tools-subagents` draws it through `_shared/footer-panel.ts`, a slot that
+  `ui-footer` renders.
 - **Subagent invocation adapter.** Handles one `subagent` tool call in pi. It
   runs one task or several in parallel, streams progress, and formats the
   result.

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { hasFooterPanelHost, setFooterPanel } from "../_shared/footer-panel.ts";
 import { declareStatus } from "../_shared/status-registry.ts";
 import { setMainAgentLongCache } from "../_shared/prompt-cache.ts";
 import footerExtension from "./index.ts";
@@ -18,6 +19,7 @@ interface FooterOptions {
 	entries?: unknown[];
 	model?: Record<string, unknown>;
 	contextPercent?: number;
+	clicks?: number[];
 }
 
 function renderFooter(
@@ -62,13 +64,35 @@ function renderFooter(
 	};
 	const footer = factory({ requestRender: () => {} }, theme, footerData);
 	try {
-		return footer.render(width);
+		const lines = footer.render(width);
+		for (const y of options.clicks ?? []) footer.handleMouse({ type: "click", button: "left", y });
+		return lines;
 	} finally {
 		footer.dispose();
 	}
 }
 
 describe("status footer", () => {
+	it("passes clicks below its own rows to the panel, counted from the panel's first line", () => {
+		const click = vi.fn(() => true);
+		const remove = setFooterPanel({ render: () => ["a", "b"], click });
+		try { renderFooter(new Map(), 40, undefined, { clicks: [0, 1, 2, 3] }); } finally { remove(); }
+		expect(click.mock.calls).toEqual([[0], [1]]);
+	});
+
+	it("draws the footer panel beneath its own rows and hosts it only while installed", () => {
+		const remove = setFooterPanel({ render: (width) => [hasFooterPanelHost() ? `panel ${width}` : "no host"] });
+		try {
+			const lines = renderFooter(new Map(), 40);
+			expect(lines).toHaveLength(3);
+			expect(lines[2]).toBe("panel 40");
+			expect(hasFooterPanelHost()).toBe(false);
+		} finally {
+			remove();
+		}
+		expect(renderFooter(new Map(), 40)).toHaveLength(2);
+	});
+
 	it("orders extension statuses and uses one separator between them", () => {
 		const lines = renderFooter(new Map([
 			["plan", "plan"],

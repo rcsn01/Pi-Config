@@ -18,6 +18,8 @@ export interface SubagentChildEventIngestionOptions {
 	maxOutputBytes?: number;
 	onUpdate?: RunSubagentOptions["onUpdate"];
 	onProgress?: RunSubagentOptions["onProgress"];
+	/** Every parsed child record, before it updates the result. */
+	onEvent?: (event: unknown) => void;
 }
 
 export interface SubagentChildProcessOutcome {
@@ -28,6 +30,8 @@ export interface SubagentChildProcessOutcome {
 
 export interface SubagentChildEventIngestion {
 	write(chunk: string | Buffer): void;
+	/** Take one already parsed record. */
+	accept(event: unknown): void;
 	finish(outcome: SubagentChildProcessOutcome): Promise<AgentResult>;
 }
 
@@ -218,9 +222,8 @@ export function createSubagentChildEventIngestion(
 				}
 				progress.tokens = result.usage.input + result.usage.output;
 				if (typeof event.message.model === "string" && event.message.model) result.model = event.message.model;
-				if (typeof event.message.errorMessage === "string" && event.message.errorMessage) {
-					progress.error = event.message.errorMessage;
-				}
+				// A later message that succeeds means the agent recovered, by retrying or after an interruption.
+				progress.error = typeof event.message.errorMessage === "string" && event.message.errorMessage ? event.message.errorMessage : undefined;
 				recordAssistantText(event.message.content);
 			}
 			updateThrottle.fire();
@@ -235,6 +238,12 @@ export function createSubagentChildEventIngestion(
 		} catch {
 			return;
 		}
+		accept(event);
+	};
+	const accept = (event: unknown): void => {
+		try {
+			options.onEvent?.(event);
+		} catch {}
 		try {
 			processEvent(event);
 		} catch {}
@@ -246,6 +255,7 @@ export function createSubagentChildEventIngestion(
 		write(chunk) {
 			lineReader.push(chunk);
 		},
+		accept,
 		async finish(outcome) {
 			lineReader.end();
 			updateThrottle.cancel();

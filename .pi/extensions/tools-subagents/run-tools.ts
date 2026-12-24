@@ -6,6 +6,7 @@ import { renderSubagentResult } from "./progress-renderer.ts";
 
 export const RunSnapshotSchema = Type.Object({
 	runId: Type.String(), sessionId: Type.String(), agent: Type.String(), task: Type.String(),
+	description: Type.Optional(Type.String()), userMessages: Type.Optional(Type.Number()),
 	cwd: Type.String(), model: Type.String(), thinkingLevel: Type.Optional(Type.String()),
 	cacheSessionId: Type.Optional(Type.String()),
 	status: Type.Union(["queued", "running", "cancelling", "completed", "failed", "cancelled"].map((s) => Type.Literal(s))),
@@ -21,7 +22,9 @@ export function formatRunReports(runs: readonly RunReport[], includeOutput = tru
 	const headings = runs.map((r) => `### ${r.runId} · ${label(r.agent)} · ${r.status} · ${label(r.model)}`);
 	const blocks = runs.map((r, i) => {
 		const error = r.error || r.result?.progress.error;
-		const body = includeOutput ? [r.result?.output, error ? `Reason: ${error}` : undefined].filter(Boolean).join("\n") : "";
+		// The main agent would otherwise not know why the output departs from its brief.
+		const steered = r.userMessages ? `Note: the user sent this subagent ${r.userMessages} message${r.userMessages === 1 ? "" : "s"} directly while it worked.` : undefined;
+		const body = includeOutput ? [steered, r.result?.output, error ? `Reason: ${error}` : undefined].filter(Boolean).join("\n") : "";
 		const progress = includeProgress && r.progress ? `Progress: ${r.progress.toolCount} tools · ${r.progress.tokens} tokens · ${r.progress.durationMs}ms${r.progress.currentTool ? ` · ${r.progress.currentTool}: ${r.progress.currentToolArgs ?? ""}` : ""}` : "";
 		return `${headings[i]}\n${progress}\n${body}`;
 	});
@@ -32,6 +35,11 @@ export function formatRunReports(runs: readonly RunReport[], includeOutput = tru
 	const notice = "\n\n[Output truncated. Use subagent_status with an individual runId for its result.]";
 	const prefix = headings.join("\n") + "\n\n";
 	return prefix + truncateHead(text, { maxBytes: 50 * 1024 - Buffer.byteLength(prefix + notice), maxLines: 2000 - headings.length - 6 }).content + notice;
+}
+/** Without this framing the main agent reads the reply as a second, conflicting completion. */
+export function formatDirectReply(run: SubagentRunSnapshot): string {
+	const question = truncateHead(run.result?.task ?? "", { maxBytes: 2000, maxLines: 40 }).content;
+	return `The user continued talking to this subagent after its run ended, and chose to send you its latest reply. This does not replace the run's earlier report.\n\nThe user's message to the subagent:\n${question}\n\nThe subagent's reply:\n${formatRunReports([run])}`;
 }
 /** Keep machine-facing retrieval bounded too. Full snapshots remain in renderer details and the manager. */
 function structuredRunDetails(runs: SubagentRunSnapshot[]) {

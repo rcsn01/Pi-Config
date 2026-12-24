@@ -73,7 +73,7 @@ function extensionHarness(
 		model: { provider: "anthropic", id: "main" },
 		sessionManager: { getSessionId: () => "main-session-123", getBranch: () => [] },
 		mode: "print",
-		ui: { notify: vi.fn(), setStatus: vi.fn() },
+		ui: { notify: vi.fn(), setStatus: vi.fn(), setWidget: vi.fn(), onTerminalInput: vi.fn(() => () => undefined) },
 		modelRegistry: { refresh: vi.fn(), getAvailable: vi.fn(() => []), find: vi.fn() },
 		scopedModels: [],
 	} as any;
@@ -167,6 +167,11 @@ describe("subagent extension interfaces", () => {
 			"tool:subagent_wait",
 			"tool:subagent_cancel",
 			"event:model_select",
+			"event:session_start",
+			"event:session_shutdown",
+			"event:ui_prompt_start",
+			"event:ui_prompt_end",
+			"event:input",
 			"command:subagents",
 			"tool:subagent",
 		]);
@@ -432,7 +437,7 @@ describe("ordered lifecycle adaptation", () => {
 	it("registers queue cleanup and execution shutdown and removes the facade after failed preparation", async () => {
 		const config = memoryConfigStore(); config.migrateLegacy = async () => { throw new Error("migration failed"); };
 		const h = extensionHarness(undefined, { config });
-		expect(h.handlers.get("session_shutdown")).toHaveLength(2);
+		expect(h.handlers.get("session_shutdown")).toHaveLength(3);
 		await expect(h.emit("session_start", { reason: "startup" })).rejects.toThrow("migration failed");
 		await h.emit("session_shutdown", { reason: "quit" });
 		expect(requireSubagentService).toThrow("unavailable");

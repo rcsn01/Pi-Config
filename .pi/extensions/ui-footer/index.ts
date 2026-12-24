@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import * as path from "node:path";
+import { attachFooterPanelHost, clickFooterPanel, renderFooterPanel } from "../_shared/footer-panel.ts";
 import { getStatusRegistry, type StatusPlacement, type StatusRegistry } from "../_shared/status-registry.ts";
 import { normalizeContextUsage } from "../_shared/usage.ts";
 import { mainAgentCacheExpiry } from "../_shared/prompt-cache.ts";
@@ -106,6 +107,9 @@ function formatCwd(cwd: string): string {
 function installFooter(pi: ExtensionAPI, ctx: ExtensionContext): void {
 	ctx.ui.setFooter((tui, theme, footerData) => {
 		const unsubscribeBranch = footerData.onBranchChange(() => tui.requestRender());
+		const detachPanelHost = attachFooterPanelHost();
+		/** Footer rows above the panel in the last render. */
+		let ownRows = 0;
 		// The cache countdown changes every second without any session event, so
 		// re-render whenever its label changes.
 		let lastCacheLabel = cacheTimer(ctx, Date.now())?.label;
@@ -121,6 +125,7 @@ function installFooter(pi: ExtensionAPI, ctx: ExtensionContext): void {
 			dispose() {
 				clearInterval(ticker);
 				unsubscribeBranch();
+				detachPanelHost();
 			},
 			invalidate() {},
 			render(width: number): string[] {
@@ -178,7 +183,12 @@ function installFooter(pi: ExtensionAPI, ctx: ExtensionContext): void {
 					lines.push(alignRow(statuses.left, statuses.right, width, ellipsis, "right"));
 				}
 
-				return lines;
+				ownRows = lines.length;
+				return [...lines, ...renderFooterPanel(width, theme)];
+			},
+			handleMouse(event: TuiMouseEvent) {
+				if (event.type !== "click" || event.button !== "left" || event.y < ownRows) return undefined;
+				return clickFooterPanel(event.y - ownRows) ? { handled: true } : undefined;
 			},
 		};
 	});

@@ -1,14 +1,16 @@
 import { getSubagentService, registerSubagentService, type SubagentService } from "../_shared/subagent-service.ts";
 import type { AgentRegistry } from "./agent-registry.ts";
+import type { AgentTerminal, TerminalEvent, TerminalSize } from "./agent-terminal.ts";
 import type { SubagentChildExecution } from "./child-execution.ts";
 import type { RunSubagentBatchOptions, SubagentExecution, SubagentExecutionTask } from "./subagent-execution.ts";
-import { createSubagentRunManager, isTerminalRun, type SubagentRunManager, type SubagentRunSnapshot } from "./subagent-runs.ts";
+import { createSubagentRunManager, isTerminalRun, type SubagentRunManager, type SubagentRunRow, type SubagentRunSnapshot, type SubagentRunView } from "./subagent-runs.ts";
 
 export interface SubagentSessionHost {
 	readonly sessionId: string;
 	getSessionId(): string;
 	setStatus(status: string | undefined): void;
-	publishCompletion(run: SubagentRunSnapshot, options: { triggerTurn: boolean }): void;
+	/** `directReply`: the user continued a finished run and is handing over its latest reply. */
+	publishCompletion(run: SubagentRunSnapshot, options: { triggerTurn: boolean; directReply?: boolean }): void;
 }
 export type SubagentSessionEvent =
 	| { type: "sessionStarted"; host: SubagentSessionHost; prepare: () => void | Promise<void> }
@@ -20,10 +22,28 @@ export interface SubagentRunControl {
 	wait(runIds: readonly string[], timeoutMs?: number, signal?: AbortSignal): Promise<SubagentRunSnapshot[]>;
 	cancel(runIds: readonly string[], reason?: string): SubagentRunSnapshot[];
 }
+/** What the terminal UI needs to list agents and talk to them. */
+export interface SubagentConversationControl {
+	rows(): SubagentRunRow[];
+	view(runId: string): SubagentRunView | undefined;
+	send(runId: string, text: string): void;
+	stop(runId: string): void;
+	/** Hand the latest direct reply to the main agent. Returns false when there is none. */
+	report(runId: string): boolean;
+	subscribe(listener: () => void): () => void;
+	/** Whether the agent can be shown as a full Pi. Otherwise only its transcript can be shown. */
+	openable(runId: string): boolean;
+	/** The agent's live terminal, reopened from its saved session if it has closed. */
+	openTerminal(runId: string): Promise<AgentTerminal>;
+	terminals(): AgentTerminal[];
+	/** Something the user asked for inside an agent's terminal: `open`, `stop` or `report`. */
+	onRequest(listener: (runId: string, event: TerminalEvent) => void): () => void;
+}
 export interface SubagentSessionExecution {
 	handle(event: SubagentSessionEvent): Promise<void>;
 	spawn(tasks: readonly SubagentExecutionTask[], options: Pick<RunSubagentBatchOptions, "cwd" | "signal">): SubagentRunSnapshot[];
 	readonly runs: SubagentRunControl;
+	readonly conversations: SubagentConversationControl;
 }
 
 interface ShutdownReports {
@@ -64,10 +84,14 @@ const closed = () => new Error("Background subagent admission is closed during s
 export function createSubagentSessionExecution(dependencies: {
 	execution: SubagentExecution;
 	registry: Pick<AgentRegistry, "register" | "unregister" | "load">;
-	childExecution: Pick<SubagentChildExecution, "inspectTools">;
+	childExecution: Pick<SubagentChildExecution, "inspectTools" | "execute" | "openTerminal">;
+	terminalSize?: () => TerminalSize | undefined;
 }): SubagentSessionExecution {
 	let state: State = { kind: "unbound" };
 	let revision = 0;
+	const watchers = new Set<() => void>();
+	const requestListeners = new Set<(runId: string, event: TerminalEvent) => void>();
+	const activity = () => { for (const watcher of watchers) watcher(); };
 	const service: SubagentService = {
 		id: "tools-subagents",
 		registerAgent: (agent) => dependencies.registry.register(agent),
@@ -114,6 +138,9 @@ export function createSubagentSessionExecution(dependencies: {
 			execution: dependencies.execution,
 			childExecution: dependencies.childExecution,
 			onChange: () => refresh(owner),
+			onActivity: activity,
+			terminalSize: dependencies.terminalSize,
+			onRequest: (runId, event) => { for (const listener of requestListeners) listener(runId, event); },
 			onTerminal(run) {
 				const reports = owner.shutdownReports;
 				if (reports?.ids.has(run.runId)) reports.snapshots.set(run.runId, run);
@@ -135,6 +162,7 @@ export function createSubagentSessionExecution(dependencies: {
 			(error: unknown) => { retirement.phase = "failed"; throw error; },
 		).finally(() => {
 			if (state.kind !== "stopped" || state.retirement !== retirement) clearStatus(retirement.owner);
+			activity();
 		});
 	}
 	function transition(reason: string, report = false, retry = true): Transition {
@@ -252,8 +280,38 @@ export function createSubagentSessionExecution(dependencies: {
 		wait: async (ids, timeoutMs, signal) => manager(activeOwner()).wait(ids, timeoutMs, signal),
 		cancel: (ids, reason) => manager(activeOwner()).cancel(ids, reason),
 	};
+	const activeManager = () => state.kind === "active" && usable(state.owner) ? state.owner.manager : undefined;
+	const conversations: SubagentConversationControl = {
+		rows: () => activeManager()?.rows() ?? [],
+		view: (id) => activeManager()?.view(id),
+		send(id, text) {
+			const owner = activeOwner();
+			if (owner.cancellation) throw closed();
+			manager(owner).send(id, text);
+		},
+		stop: (id) => manager(activeOwner()).stop(id),
+		report(id) {
+			const owner = activeOwner();
+			const reply = manager(owner).takeReply(id);
+			if (!reply) return false;
+			owner.host.publishCompletion(reply, { triggerTurn: true, directReply: true });
+			return true;
+		},
+		subscribe(listener) {
+			watchers.add(listener);
+			return () => { watchers.delete(listener); };
+		},
+		openable: (id) => activeManager()?.openable(id) ?? false,
+		openTerminal: async (id) => manager(activeOwner()).openTerminal(id),
+		terminals: () => activeManager()?.terminals() ?? [],
+		onRequest(listener) {
+			requestListeners.add(listener);
+			return () => { requestListeners.delete(listener); };
+		},
+	};
 	return {
 		runs,
+		conversations,
 		spawn(tasks, options) {
 			const owner = activeOwner();
 			if (owner.cancellation) throw closed();

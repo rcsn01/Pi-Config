@@ -205,6 +205,8 @@ Children are started with:
 
 Child processes use `--no-extensions`, explicitly load the shared `session-compaction` extension, and then load only the extensions required by the agent's declared tools. Before starting a process, child execution validates every requested custom-tool extension and the mandatory compaction extension. Unknown requested tools and missing extension paths reject the launch; child execution does not silently omit them or pass a known-dead path to Pi.
 
+Background agents in a terminal session load more; see [Hidden terminals](#hidden-terminals).
+
 This gives ephemeral children the same 80% compaction threshold and overflow recovery as the main session without enabling unrelated extension discovery. A provider that exists only in an extension not loaded by the child is still unavailable even if it appears in the main session.
 
 ## UI
@@ -315,6 +317,14 @@ tools-subagents/
 ├── config.ts                # Configuration storage, validation, and launch resolution
 ├── launch-preparation.ts    # Agent validation and resolved child requests
 ├── child-execution.ts       # Child tool admission, launch arguments, process lifetime, observation, abort, and cleanup
+├── agent-terminal.ts        # One agent as a full Pi in a hidden terminal: bytes, messages, and exit
+├── pty-host.py              # Provides the hidden terminal
+├── terminal-bridge.ts       # Child-only extension: events, prompts, and the shared menu
+├── terminal-switch.ts       # Hands the user's terminal between main and agents
+├── agent-ui.ts              # Wires the list, terminals, and transcript view to the main session
+├── agent-menu.ts            # Places the list under the footer and gives it the keyboard
+├── agent-list.ts            # The list itself
+├── agent-chat.ts            # Transcript view for agents without a terminal
 ├── child-context-window.ts # Child-only extension that applies the configured context window
 ├── child-event-ingestion.ts # Stdout framing, event state, usage, timing input, and terminal results
 ├── subagent-execution.ts    # Prepared execution, ordered results, and task-state snapshots
@@ -339,10 +349,14 @@ In TUI and RPC modes, `subagent` now returns background run handles by default.
 Each task gets its own `runId`. Continue unrelated work after admission. Pi sends
 one best-effort model-visible `subagent-completion` follow-up per terminal run and
 starts a turn when the parent is idle. Delivery failures do not discard results
-or retry the report. Children remain one-shot, with no follow-up input.
+or retry the report. The main agent cannot message a child after launch; the user
+can, as described in [Talking to subagents](#talking-to-subagents).
+
+Give each task a short `description`. It labels the agent in the list and never
+reaches the child. Without one, the label comes from the task's objective.
 
 ```json
-{"tasks":[{"agent":"explorer","task":"Objective: inspect the parser. Scope: src/parser. Allowed actions: read/search. Forbidden actions: edits. Required output: findings with paths. Stop conditions: identify the parser entry points."}]}
+{"tasks":[{"agent":"explorer","description":"Find parser entry points","task":"Objective: inspect the parser. Scope: src/parser. Allowed actions: read/search. Forbidden actions: edits. Required output: findings with paths. Stop conditions: identify the parser entry points."}]}
 ```
 
 Set `"background": false` to await final results directly. Print and JSON modes
@@ -383,6 +397,68 @@ Plan Mode entry awaits background cleanup and refuses entry if cleanup fails.
 It permits only agents whose complete tool lists contain known read-only tools.
 `default`, mutating tools, and unknown custom capabilities are blocked in both
 execution modes. `worker` and `judge` remain workflow-only.
+
+### Talking to subagents
+
+The terminal lists background agents beneath the footer, one line each, with
+elapsed time and tokens (input plus output, without cached input). When
+`ui-footer` is disabled the list sits under the editor instead. Foreground
+agents are not listed.
+
+- Click an agent to open it (fullscreen mode only, `tuiMode: "fullscreen"`).
+- `↓` in an empty prompt moves into the list. `↑`/`↓` select, `Enter` opens an
+  agent, `x` stops a working agent or removes a finished one, `Esc` goes back.
+- An open agent is a full Pi with the screen extensions, so image paste, `↑`
+  history and Pi's own keys work as they do in main. The list stays at the
+  bottom, with `●` marking the agent on screen.
+- To switch, click another agent, press `Shift+Tab`, or use `↓` and `Enter`. To go
+  back, choose `main`, or press `Ctrl+D` (or `Ctrl+C` twice) in an empty prompt.
+  `/quit` ends the agent's process, and its run fails if it had not finished.
+- `Esc` interrupts the agent. You can then redirect it, and the run continues. If
+  you leave without doing so, the run ends as failed.
+- `/report` sends the agent's latest reply to the main agent.
+- "needs your answer" beside an agent, or beside `main`, means a dialog is open there.
+- Your next prompt to the main agent folds finished agents into one line. `↓`
+  still reaches them.
+
+A message to a working agent is read after its current tool calls. The run's
+report then tells the main agent how many messages you sent. A message to a
+finished agent reopens its saved session. That reply stays out of the main
+conversation until you run `/report`, and the run's recorded status and result
+do not change. Replies do not count against `maxConcurrency`, so you never wait
+for a slot. Plan Mode refuses messages to agents that are not read-only.
+
+#### Hidden terminals
+
+In a terminal session, each background agent runs as a full Pi in its own hidden
+terminal. Opening one stops main's screen and connects yours to the agent's, so
+nothing is interrupted on either side. `pty-host.py` provides the terminal with
+Python's standard library, so this needs `python3` and does not work on Windows.
+`terminal-bridge.ts` runs inside the agent, reports its events, and draws the
+shared menu.
+
+These agents load `policy-permissions` and the screen extensions named in
+`TERMINAL_EXTENSIONS` (`child-execution.ts`), skipping any that `/features` has
+disabled. `ui-notification` is left out. A folder with no saved trust decision is
+treated as untrusted, because nobody can see the question.
+
+Each agent uses about 150 MB. One you never open exits when it finishes. The four
+finished agents you viewed most recently stay running, so switching to them is
+instant. Others reopen from their saved session in about a second.
+
+A queued agent has no terminal yet, so it opens as a plain transcript until it
+starts. The same transcript view is used wherever hidden terminals are
+unavailable. There, `Tab` switches agents, `Esc` goes back, `Ctrl+X` stops the
+current work, and `Ctrl+S` reports the latest reply.
+
+#### RPC children
+
+Without a hidden terminal, background children run in RPC mode, which does not
+exit by itself. `rpc-child.ts` ends the work once the agent has settled and every message is accounted for, then
+closes stdin. A child that has not exited five seconds later is terminated, and
+the run still counts as completed. Each run saves its session in its own temporary
+directory, removed when the run is evicted or the Pi session or branch ends.
+Foreground and workflow children remain one-shot, without a saved session.
 
 ### Session ownership and cleanup
 

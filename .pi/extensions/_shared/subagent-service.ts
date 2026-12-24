@@ -98,7 +98,8 @@ export interface RunSubagentOptions {
 }
 
 export interface RunSubagentsParallelOptions {
-	tasks: Array<{ agent: string; task?: string; prompt?: string; cwd?: string; model?: string; thinkingLevel?: AgentThinkingLevel }>;
+	/** `description` is a short label for people; it never reaches the child. */
+	tasks: Array<{ agent: string; description?: string; task?: string; prompt?: string; cwd?: string; model?: string; thinkingLevel?: AgentThinkingLevel }>;
 	cwd: string;
 	maxConcurrency?: number;
 	signal?: AbortSignal;
@@ -113,6 +114,13 @@ export interface RunSubagentsParallelOptions {
 	 * children to finish winding down.
 	 */
 	onProgress?: (index: number, event: SubagentProgressEvent, progress?: AgentProgress) => void | Promise<void>;
+}
+
+const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "repo_query", "ddg_search", "ddg_fetch"]);
+
+/** Plan Mode's rule: only agents whose complete tool list is known to be read-only. */
+export function isReadOnlySubagent(agent: AgentConfig): boolean {
+	return agent.name !== "default" && agent.tools.every((tool) => READ_ONLY_TOOLS.has(tool));
 }
 
 export interface SubagentService {

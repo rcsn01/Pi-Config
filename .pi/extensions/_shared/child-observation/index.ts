@@ -14,8 +14,8 @@ const CHILD_EXTENSION_PATH = fileURLToPath(new URL("./child-extension.ts", impor
 const CHILD_OBSERVATION_FD = 3;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
-type ChildStdio = ["ignore", "pipe", "pipe"];
-type ObservedChildStdio = ["ignore", "pipe", "pipe", "pipe"];
+type ChildStdio = ["ignore" | "pipe", "pipe", "pipe"];
+type ObservedChildStdio = ["ignore" | "pipe", "pipe", "pipe", "pipe"];
 type RelayedEvent = ObservabilityEvent extends infer Event
 	? Event extends ObservabilityEvent
 		? Omit<Event, "source">
@@ -109,7 +109,7 @@ export function createChildObservation(observability: ObservabilityService): Chi
 				return {
 					args: [...base.args, "--extension", CHILD_EXTENSION_PATH],
 					env: { ...process.env, ...base.env, PI_CHILD_OBSERVATION_FD: String(CHILD_OBSERVATION_FD) },
-					stdio: ["ignore", "pipe", "pipe", "pipe"],
+					stdio: [...base.stdio, "pipe"] as ObservedChildStdio,
 					attach(child) {
 						if (attached) return;
 						try {

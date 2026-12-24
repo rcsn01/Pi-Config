@@ -127,6 +127,7 @@ export function memoryRegistry(agents: AgentConfig[] = [agent()]): AgentRegistry
 }
 
 export interface FakeProcess extends EventEmitter {
+	stdin: PassThrough;
 	stdout: PassThrough;
 	stderr: PassThrough;
 	stdio: [null, PassThrough, PassThrough, PassThrough, null];
@@ -136,6 +137,7 @@ export interface FakeProcess extends EventEmitter {
 
 export function fakeProcess(closeOnKill = false): FakeProcess {
 	const process = new EventEmitter() as FakeProcess;
+	process.stdin = new PassThrough();
 	process.stdout = new PassThrough();
 	process.stderr = new PassThrough();
 	process.stdio = [null, process.stdout, process.stderr, new PassThrough(), null];

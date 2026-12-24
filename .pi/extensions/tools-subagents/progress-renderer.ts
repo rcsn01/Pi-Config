@@ -143,7 +143,7 @@ export function renderAgentProgress(
 export function renderSubagentCall(args: any, theme: Theme): Text {
 	if (args.tasks?.length === 1) {
 		const [task] = args.tasks;
-		const taskPreview = task.task
+		const taskPreview = task.description ? truncateToolLine(String(task.description), 60) : task.task
 			? truncateToolLine(String(task.task).replace(/\n/g, " "), 60)
 			: "";
 		return new Text(
@@ -153,8 +153,12 @@ export function renderSubagentCall(args: any, theme: Theme): Text {
 	}
 	if (args.tasks?.length > 1) {
 		const agentNames = args.tasks.map((task: any) => task.agent).join(", ");
+		const labels = args.tasks.every((task: any) => task.description)
+			? args.tasks.map((task: any, index: number) =>
+				`\n${theme.fg("dim", index === args.tasks.length - 1 ? "  └ " : "  ├ ")}${theme.fg("dim", truncateToolLine(String(task.description).replace(/\n/g, " "), 60))}`).join("")
+			: "";
 		return new Text(
-			`${theme.fg("toolTitle", theme.bold("subagent"))} ${theme.fg("accent", "parallel")} ${theme.fg("dim", `(${args.tasks.length} tasks: ${agentNames})`)}`,
+			`${theme.fg("toolTitle", theme.bold("subagent"))} ${theme.fg("accent", "parallel")} ${theme.fg("dim", `(${args.tasks.length} tasks: ${agentNames})`)}${labels}`,
 			0, 0,
 		);
 	}

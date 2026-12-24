@@ -12,7 +12,7 @@ import { collectUsageSnapshot } from "../_shared/usage.ts";
 import {
 	COMPACT_RESERVE_FRACTION,
 } from "../_shared/auto-compact.ts";
-import { installOverlayInputGuard } from "./overlay-input-guard.ts";
+import { installOverlayInputGuard } from "../_shared/overlay-input-guard.ts";
 import {
 	fit,
 	pad,

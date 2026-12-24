@@ -168,7 +168,9 @@ Subagents run in the background by default in TUI/RPC and deliver their final
 results as follow-up messages. Use `background: false` for awaited execution,
 `subagent_status`, `subagent_wait`, and `subagent_cancel` for run control, or
 `/subagents runs` and `/subagents cancel <runId>` from the terminal. Print/JSON
-remain foreground-only. Handles expire on runtime or branch replacement. See
+remain foreground-only. The terminal lists background agents beneath the footer:
+click one to open it as a full Pi, or press `↓` in an empty prompt, then `Enter`.
+Handles expire on runtime or branch replacement. See
 [the subagent guide](.pi/extensions/tools-subagents/README.md#background-runs)
 for limits, cancellation, and Plan Mode restrictions.
 

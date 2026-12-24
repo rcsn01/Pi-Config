@@ -19,7 +19,7 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { getSubagentService } from "../_shared/subagent-service.ts";
+import { getSubagentService, isReadOnlySubagent } from "../_shared/subagent-service.ts";
 import type { PiNativeDefaults } from "../_shared/pi-defaults.ts";
 import { declareStatus } from "../_shared/status-registry.ts";
 import {
@@ -1091,10 +1091,9 @@ export function createPlanLifecycle(
 					const input = event.event.input as { tasks?: Array<{ agent?: unknown }>; agent?: unknown };
 					const tasks = Array.isArray(input.tasks) ? input.tasks : [{ agent: input.agent }];
 					const agents = getSubagentService()?.loadAgents() ?? [];
-					const allowed = new Set(["read", "grep", "find", "ls", "repo_query", "ddg_search", "ddg_fetch"]);
 					if (!tasks.length || tasks.some((task) => {
 						const agent = agents.find((agent) => agent.name === task.agent);
-						return !agent || agent.name === "default" || agent.tools.some((tool) => !allowed.has(tool));
+						return !agent || !isReadOnlySubagent(agent);
 					})) return { block: true, reason: "Plan Mode only permits read-only explorer/researcher subagents with known tool capabilities." } as PlanLifecycleResult<E>;
 				}
 				if (MUTATING_TOOLS.has(event.event.toolName)) {
