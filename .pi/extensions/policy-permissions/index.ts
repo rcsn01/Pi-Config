@@ -125,6 +125,7 @@ function installSafetyPermissions(
 				...(verdict.model ? { model: verdict.model } : {}),
 				...(verdict.usage ? { usage: verdict.usage } : {}),
 				...(verdict.triggers.length > 0 ? { triggers: verdict.triggers } : {}),
+				...(verdict.calls ? { calls: verdict.calls } : {}),
 			});
 		},
 	});
@@ -219,6 +220,7 @@ function installSafetyPermissions(
 					...(currentSkillInvocation ? { invokedSkill: currentSkillInvocation } : {}),
 				},
 				hostContext: ctx,
+				...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
 			},
 		);
 		if (outcome.kind === "blocked") return { block: true, reason: outcome.reason };

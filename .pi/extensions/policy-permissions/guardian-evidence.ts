@@ -82,6 +82,8 @@ export interface GuardianReviewRequest {
 		readonly description: string;
 		readonly descriptionTruncated: boolean;
 		readonly triggers: readonly GuardianTrigger[];
+		/** Set when one review covers several parallel calls; `triggers` is then their union. */
+		readonly calls?: readonly GuardianReviewActionInput[];
 	};
 }
 

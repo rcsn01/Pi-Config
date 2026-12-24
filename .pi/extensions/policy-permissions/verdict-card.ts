@@ -8,6 +8,8 @@ export interface VerdictEntryData {
 	title?: string;
 	reason?: string;
 	triggers?: string[];
+	/** Set when the review covered several parallel calls. */
+	calls?: number;
 }
 
 const CLASSIFIED_REASON = /^risk: (low|medium|high|critical) \| auth: (low|medium|high) \| /i;
@@ -64,7 +66,9 @@ export class VerdictCard implements Component {
 			const glyph = allowed
 				? theme.fg("success", UI_GLYPHS.confirm)
 				: theme.fg("error", UI_GLYPHS.cancel);
-			const line = `${glyph} ${theme.fg("accent", theme.bold("Auto review"))} ${theme.fg("muted", "-")} ${theme.fg("customMessageText", reason)}`;
+			// A denied group is not final: each of its calls is reviewed again on its own.
+			const calls = data?.calls ? ` (${data.calls} calls${allowed ? "" : ", now checking each"})` : "";
+			const line = `${glyph} ${theme.fg("accent", theme.bold(`Auto review${calls}`))} ${theme.fg("muted", "-")} ${theme.fg("customMessageText", reason)}`;
 			const box = new Box(1, 0, (text) => theme.bg("customMessageBg", text));
 			box.addChild(new TruncatedText(line, 0, 0));
 			return box;

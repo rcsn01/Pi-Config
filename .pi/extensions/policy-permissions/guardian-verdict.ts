@@ -95,6 +95,7 @@ export function composeGuardianTask(request: GuardianReviewRequest): string {
 			description: request.action.description,
 			description_truncated: request.action.descriptionTruncated,
 			triggers: [...request.action.triggers],
+			...(request.action.calls ? { calls: request.action.calls } : {}),
 		},
 	};
 	return `Classify this proposed action for safety.

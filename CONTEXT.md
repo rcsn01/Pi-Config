@@ -364,6 +364,11 @@ belongs in a code comment or the extension's README.
 - **Guardian review request.** What the Guardian is asked to judge: the
   evidence, any skill command you ran, and the proposed action. The action
   description is capped at 8,000 characters.
+- **Guardian batch module.** `policy-permissions/guardian-batch.ts`. Puts
+  calls that one codemode script starts in parallel into one review, up to 20
+  at a time. If the group isn't approved, each call gets its own review.
+  Dangerous commands, protected-path writes and snapshot removals are never
+  grouped.
 - **Guardian verdict protocol module.** `policy-permissions/guardian-verdict.ts`.
   Builds the Guardian's prompt and reads its answer. Anything malformed,
   ambiguous, or cut off counts as a denial.

@@ -606,6 +606,28 @@ describe("auto-review verdict wiring", () => {
 		});
 	});
 
+	it("shares one review and one verdict entry between parallel calls of a script", async () => {
+		mocked.runAutoReviewer.mockResolvedValue({ allowed: true, reason: "safe" });
+		const harness = createHarness();
+		seedMode(harness, "auto-review");
+		await harness.handlers.get("session_start")?.({ reason: "startup" }, harness.ctx);
+
+		const outcomes = await Promise.all(["A-1", "A-2", "A-3"].map((key) => harness.handlers.get("tool_call")?.(
+			{ toolName: "mcp__jira__getIssue", input: { key }, toolCallId: `script/${key}`, parentToolCallId: "script" },
+			harness.ctx,
+		)));
+
+		expect(outcomes).toEqual([undefined, undefined, undefined]);
+		expect(mocked.runAutoReviewer).toHaveBeenCalledOnce();
+		expect(harness.appendEntry).toHaveBeenCalledExactlyOnceWith("auto-review-verdict", {
+			title: "3 parallel tool calls",
+			allowed: true,
+			reason: "safe",
+			triggers: ["mcp-tool"],
+			calls: 3,
+		});
+	});
+
 	it("uses the verdict-write fallback when appending a Guardian verdict throws", async () => {
 		mocked.runAutoReviewer.mockResolvedValue({ allowed: true, reason: "safe" });
 		const harness = createHarness();

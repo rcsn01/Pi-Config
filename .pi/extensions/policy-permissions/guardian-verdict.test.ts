@@ -221,6 +221,18 @@ The host application, not you, computes the final allow/deny result. The JSON be
 }`);
 	});
 
+	it("lists every call of a shared review", () => {
+		const calls = [
+			{ title: "MCP Tool", description: "Tool: a", triggers: ["mcp-tool" as const] },
+			{ title: "Network Tool", description: "Tool: b", triggers: ["network" as const] },
+		];
+		const task = composeGuardianTask({
+			conversation: { messages: [], askUserInteractions: [] },
+			action: { title: "2 parallel tool calls", description: "d", descriptionTruncated: false, triggers: ["mcp-tool", "network"], calls },
+		});
+		expect(JSON.parse(task.slice(task.indexOf("{"))).evidence.action.calls).toEqual(calls);
+	});
+
 	it("omits invoked_skill when absent while preserving the exact task envelope", () => {
 		const request: GuardianReviewRequest = {
 			conversation: {

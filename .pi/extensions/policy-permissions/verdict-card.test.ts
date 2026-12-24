@@ -27,6 +27,16 @@ describe("VerdictCard", () => {
 		expect(lines[0]).toContain("Auto review - risk: medium | auth: high | Writes a fixed");
 	});
 
+	it("says how many calls a shared review covered", () => {
+		const line = (allowed: boolean) => new VerdictCard("v", { allowed, reason: "ok", calls: 4 }, false, {
+			fg: (_color: string, text: string) => text,
+			bg: (_color: string, text: string) => text,
+			bold: (text: string) => text,
+		} as never, new Set()).render(100).join("");
+		expect(line(true)).toContain("Auto review (4 calls) - ok");
+		expect(line(false)).toContain("Auto review (4 calls, now checking each) - ok");
+	});
+
 	it("cuts the closed line to the width", () => {
 		const lines = new VerdictCard("e1", data, false, theme, new Set()).render(40);
 		expect(lines.filter((line) => line.trim())).toHaveLength(1);

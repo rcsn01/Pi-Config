@@ -6,6 +6,7 @@
  * prose (the Guardian fallback prompts).
  */
 import type { ExecPolicyConfig } from "../_shared/command-policy.ts";
+import { createGuardianBatcher } from "./guardian-batch.ts";
 import type { GuardianReviewResult } from "./guardian-runner.ts";
 import { approvalDisposition, type ApprovalMode } from "./mode-registry.ts";
 import { DEFAULT_MODE_STATE, type ModePersistenceOptions, type ModeState } from "./mode-store.ts";
@@ -26,7 +27,15 @@ export interface PermissionEnforcementEnvironment<HostContext> {
 	execPolicy: ExecPolicyConfig;
 	guardianContext: GuardianContextSnapshot;
 	hostContext: HostContext;
+	/** The tool call that started this one. Parallel calls with the same parent can share a Guardian review. */
+	parentToolCallId?: string;
 }
+
+/** What one Guardian review produced, before any user fallback. */
+type GuardianReviewOutcome =
+	| { kind: "recorded"; result: GuardianReviewResult }
+	| { kind: "unavailable" }
+	| { kind: "unrecorded" };
 
 export type PermissionEnforcementOutcome =
 	| { kind: "allowed"; source: "policy" | "user" | "guardian" | "one-shot" }
@@ -54,7 +63,12 @@ export interface PermissionEnforcementLifecycleAdapter<HostContext> {
 	runGuardianReview(host: HostContext, request: GuardianReviewRequest): Promise<GuardianReviewResult>;
 	persistGuardianVerdict(
 		host: HostContext,
-		verdict: GuardianReviewResult & { title: string; triggers: GuardianTrigger[] },
+		verdict: GuardianReviewResult & {
+			title: string;
+			triggers: GuardianTrigger[];
+			/** How many parallel calls the review covered, when more than one. */
+			calls?: number;
+		},
 	): void;
 }
 
@@ -164,6 +178,32 @@ export function createPermissionEnforcementLifecycle<HostContext>(
 			: { allowed: false, reason: "Auto-review: user declined (guardian fallback)." };
 	}
 
+	/** Run one review and record its verdict, once per review because the entry also carries its usage. */
+	async function reviewAndRecord(host: HostContext, request: GuardianReviewRequest): Promise<GuardianReviewOutcome> {
+		let result: GuardianReviewResult;
+		try {
+			result = await adapter.runGuardianReview(host, request);
+		} catch {
+			return { kind: "unavailable" };
+		}
+		try {
+			adapter.persistGuardianVerdict(host, {
+				...result,
+				title: request.action.title,
+				triggers: [...request.action.triggers],
+				...(request.action.calls ? { calls: request.action.calls.length } : {}),
+			});
+		} catch {
+			return { kind: "unrecorded" };
+		}
+		return { kind: "recorded", result };
+	}
+
+	const reviewInBatch = createGuardianBatcher(
+		reviewAndRecord,
+		(outcome) => outcome.kind === "recorded" && outcome.result.allowed,
+	);
+
 	async function guardianReview(
 		environment: PermissionEnforcementEnvironment<HostContext>,
 		request: GuardianReviewRequest,
@@ -174,10 +214,11 @@ export function createPermissionEnforcementLifecycle<HostContext>(
 			return { allowed: false, reason: "Auto-review: no UI available for guardian fallback." };
 		}
 
-		let result: GuardianReviewResult;
-		try {
-			result = await adapter.runGuardianReview(environment.hostContext, request);
-		} catch {
+		const { hostContext, parentToolCallId } = environment;
+		const outcome = parentToolCallId === undefined
+			? await reviewAndRecord(hostContext, request)
+			: await reviewInBatch(parentToolCallId, hostContext, request);
+		if (outcome.kind === "unavailable") {
 			return requestGuardianFallback(
 				environment,
 				`Auto-review: ${request.action.title} (guardian unavailable)`,
@@ -186,13 +227,7 @@ export function createPermissionEnforcementLifecycle<HostContext>(
 			);
 		}
 
-		try {
-			adapter.persistGuardianVerdict(environment.hostContext, {
-				...result,
-				title: request.action.title,
-				triggers: [...request.action.triggers],
-			});
-		} catch {
+		if (outcome.kind === "unrecorded") {
 			return requestGuardianFallback(
 				environment,
 				`Auto-review: ${request.action.title} (verdict write failed)`,
@@ -201,6 +236,7 @@ export function createPermissionEnforcementLifecycle<HostContext>(
 			);
 		}
 
+		const { result } = outcome;
 		if (result.allowed) onAllowed("guardian");
 		return {
 			allowed: result.allowed,
