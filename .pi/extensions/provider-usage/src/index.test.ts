@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { stripAnsi } from "./style.ts";
 import {
@@ -17,7 +20,28 @@ const readyCodexInspection: CodexCredentialSlotInspection = {
 	revision: "revision-without-secrets",
 	activeSlotId: "default",
 	activeSlotName: "default",
-	slots: [{ id: "default", name: "default", active: true, hasCredential: true, status: "active" }],
+	slots: [{ id: "default", name: "default", active: true, hasCredential: true, hasLegacyAccountId: true, status: "active" }],
+};
+
+const chatgptInspection: CodexCredentialSlotInspection = {
+	revision: "revision-without-secrets",
+	activeSlotId: "active-id",
+	activeSlotName: "active-account",
+	slots: [
+		{ id: "default", name: "default", active: false, hasCredential: false, status: "empty" },
+		{ id: "saved-id", name: "saved-account", active: false, hasCredential: true, status: "saved", quotaLinkKey: "a".repeat(64) },
+		{ id: "active-id", name: "active-account", active: true, hasCredential: true, status: "active", quotaLinkKey: "b".repeat(64) },
+	],
+};
+
+const chatgptBatch: CodexSlotQuotaBatch = {
+	slots: chatgptInspection.slots.map((slot) => ({
+		slot,
+		result: slot.hasCredential
+			? { state: "unavailable", message: `No quota login linked. Run /usage codex setup ${slot.name}.` }
+			: { state: "auth-required", message: "This Codex slot has no saved credential." },
+	})),
+	anySuccess: false,
 };
 
 const readyOllamaInspection: OllamaAuthInspection = {
@@ -63,12 +87,13 @@ function harness(options: {
 	inspection?: CodexCredentialSlotInspection;
 	inspectionOllama?: OllamaAuthInspection;
 	now?: () => Date;
-	currentOpenaiOAuth?: boolean;
+	chatgptSlots?: boolean;
 } = {}) {
 	const commands = new Map<string, any>();
 	const tools = new Map<string, any>();
 	const clock = options.now ?? FIXTURE_NOW;
-	const codexNetwork = vi.fn(async (_options?: { cache?: string; signal?: AbortSignal }) => options.codexBatch ?? codexBatch());
+	const codexNetwork = vi.fn(async (_options?: { cache?: string; signal?: AbortSignal }) =>
+		options.codexBatch ?? (options.chatgptSlots ? chatgptBatch : codexBatch()));
 	let cachedCodex: CodexSlotQuotaBatch | undefined;
 	const codexQuery = vi.fn(async (queryOptions: { cache?: string; signal?: AbortSignal } = {}) => {
 		queryOptions.signal?.throwIfAborted();
@@ -81,7 +106,7 @@ function harness(options: {
 		return result;
 	});
 	const codex: CodexSlotUsageClientLike = {
-		inspect: vi.fn(() => options.inspection ?? readyCodexInspection),
+		inspect: vi.fn(() => options.inspection ?? (options.chatgptSlots ? chatgptInspection : readyCodexInspection)),
 		query: codexQuery,
 	};
 	const probeOllama = vi.fn(async (_options?: { signal?: AbortSignal }) => options.probeOllamaResult ?? okOllamaResult);
@@ -103,10 +128,6 @@ function harness(options: {
 		notify,
 		ctx: {
 			signal: controller.signal, mode: "rpc", hasUI: true, ui: { notify },
-			modelRegistry: {
-				getAll: vi.fn(() => [{ provider: "openai", id: "test-model" }]),
-				isUsingOAuth: vi.fn(() => options.currentOpenaiOAuth ?? false),
-			},
 		},
 	};
 }
@@ -131,38 +152,74 @@ describe("/usage (unified)", () => {
 		expect(h.notify.mock.calls[0][0]).toContain("Codex");
 	});
 
-	it.each(["codex", "codex refresh", "codex probe", "codex auth status", "", "probe", "auth status"])("recognizes current OpenAI OAuth for /usage %s without probing legacy slots", async (args) => {
-		const h = harness({ currentOpenaiOAuth: true, inspectionOllama: missingOllamaInspection });
+	it.each(["codex", "codex refresh", "codex probe", "codex auth status", "", "probe", "auth status"])("shows all Pi slots for /usage %s without attributing global CLI quota", async (args) => {
+		const h = harness({ chatgptSlots: true, inspectionOllama: missingOllamaInspection });
 		await h.command.handler(args, h.ctx);
-		expect(h.codex.inspect).not.toHaveBeenCalled();
-		expect(h.codexQuery).not.toHaveBeenCalled();
 		const [text] = h.notify.mock.calls[0];
-		expect(text).toContain("Sign in with ChatGPT");
-		expect(text).not.toContain("/login openai-codex");
-		expect(text).not.toContain("Slot:");
-		if (!args.includes("auth")) {
-			expect(text).toContain("Quota data is not available");
-			expect(text).toContain("https://chatgpt.com/settings/usage");
+		expect(text).toContain("default (empty)");
+		expect(text).toContain("saved-account (saved)");
+		expect(text).toContain("active-account (active)");
+		expect(text).not.toContain("Codex CLI account");
+		expect(text).not.toContain("% remaining");
+		if (args.includes("auth")) {
+			expect(h.codex.inspect).toHaveBeenCalledOnce();
+			expect(h.codexQuery).not.toHaveBeenCalled();
+		} else {
+			expect(h.codexQuery).toHaveBeenCalledOnce();
+			expect(text).toContain("/usage codex setup saved-account");
 		}
 	});
 
-	it("shows current ChatGPT authentication alongside configured Ollama", async () => {
-		const h = harness({ currentOpenaiOAuth: true });
-		await h.command.handler("", h.ctx);
-		expect(h.codexQuery).not.toHaveBeenCalled();
-		expect(h.probeOllama).toHaveBeenCalledOnce();
-		expect(h.notify.mock.calls[0][0]).toContain("ChatGPT subscription · OpenAI");
-		expect(h.notify.mock.calls[0][0]).toContain("Ollama Cloud");
+	it("prints short login launchers for all saved slots or one selected slot without fetching quota", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-usage-setup-test-"));
+		vi.stubEnv("HOME", home);
+		try {
+			const h = harness({ chatgptSlots: true });
+			await h.command.handler("codex setup", h.ctx);
+			const [all, level] = h.notify.mock.calls[0];
+			expect(all).toContain("same ChatGPT account and workspace");
+			expect(all).toContain("saved-account:");
+			expect(all).toContain("active-account:");
+			expect(all).not.toContain("default:");
+			const launchers: string[] = all.split("\n").filter((line: string) => line.startsWith("bash ~/"));
+			expect(new Set(launchers).size).toBe(2);
+			expect(launchers.every((line) => line.length < 60)).toBe(true);
+			expect(level).toBe("info");
+			await h.command.handler("codex setup SAVED-account", h.ctx);
+			const [one] = h.notify.mock.calls[1];
+			expect(one).toContain("saved-account:");
+			expect(one).not.toContain("active-account:");
+			expect(h.codexQuery).not.toHaveBeenCalled();
+			expect(h.probeOllama).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllEnvs();
+			await rm(home, { recursive: true, force: true });
+		}
 	});
 
-	it("rechecks current login metadata rather than caching the authentication choice", async () => {
-		const h = harness({ currentOpenaiOAuth: true, inspectionOllama: missingOllamaInspection });
-		await h.command.handler("codex", h.ctx);
-		expect(h.codexQuery).not.toHaveBeenCalled();
-		h.ctx.modelRegistry.isUsingOAuth.mockReturnValue(false);
-		await h.command.handler("codex", h.ctx);
-		expect(h.codexQuery).toHaveBeenCalledOnce();
-		expect(h.notify.mock.calls[1][0]).toContain("Slot: default");
+	it("does not set up login for an empty slot", async () => {
+		const h = harness({ chatgptSlots: true });
+		await h.command.handler("codex setup default", h.ctx);
+		expect(h.notify).toHaveBeenCalledWith(expect.stringContaining("No saved Sign in with ChatGPT"), "warning");
+		expect(h.notify.mock.calls[0][0]).not.toContain("codex login");
+	});
+
+	it("renders linked quota under each matching slot alongside configured Ollama", async () => {
+		const batch: CodexSlotQuotaBatch = {
+			anySuccess: true,
+			slots: chatgptBatch.slots.map((entry, index) => index === 0 ? entry : {
+				slot: entry.slot,
+				linkedCli: true,
+				result: index === 1 ? okResult : { ...okResult, snapshot: { ...okResult.snapshot, session: { usedPercent: 70 } } },
+			}),
+		};
+		const h = harness({ chatgptSlots: true, codexBatch: batch });
+		await h.command.handler("", h.ctx);
+		const [text, level] = h.notify.mock.calls[0];
+		expect(text).toMatch(/Slot: saved-account \(saved\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{17}░{3}\] 84% remaining/);
+		expect(text).toMatch(/Slot: active-account \(active\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{6}░{14}\] 30% remaining/);
+		expect(text).toContain("Ollama Cloud");
+		expect(level).toBe("info");
 	});
 
 	it("retains explicit missing-Ollama diagnostics", async () => {

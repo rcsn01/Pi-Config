@@ -319,6 +319,9 @@ describe("CodexCredentialSlotStore", () => {
 		const path = authFile({ [OPENAI_PROVIDER_ID]: { ...ACCOUNT_A, access } });
 		const store = new CodexCredentialSlotStore({ authPath: path });
 		const before = readFileSync(path, "utf8");
+		const inspection = store.inspect();
+		expect(inspection.slots[0]?.hasLegacyAccountId).toBe(true);
+		expect(JSON.stringify(inspection)).not.toContain("account-a");
 
 		const identity = await store.withRequestAuth("default", async (auth) => {
 			expect(auth.headers).toEqual({ Authorization: `Bearer ${access}`, "chatgpt-account-id": "account-a" });
@@ -340,6 +343,7 @@ describe("CodexCredentialSlotStore", () => {
 		const path = authFile({ [OPENAI_PROVIDER_ID]: { ...ACCOUNT_A, access } });
 		const store = new CodexCredentialSlotStore({ authPath: path, provider: fakeCodexProvider() });
 		const before = readFileSync(path, "utf8");
+		expect(store.inspect().slots[0]?.hasLegacyAccountId).toBeUndefined();
 
 		const identity = await store.withRequestAuth("default", async (auth) => {
 			expect(auth.headers).toEqual({ Authorization: `Bearer ${access}` });
@@ -348,6 +352,27 @@ describe("CodexCredentialSlotStore", () => {
 
 		expect(identity).toBe(createHash("sha256").update("user-123").digest("hex"));
 		expect(readFileSync(path, "utf8")).toBe(before);
+	});
+
+	it("keeps a quota link on token rotation and slot switches, but not on identity changes", async () => {
+		const credential = (sub: string, jti: string) => ({ ...ACCOUNT_A, access: `header.${Buffer.from(JSON.stringify({
+			iss: "https://auth.openai.com", client_id: "client-123", sub, jti,
+		})).toString("base64url")}.signature` });
+		const path = authFile({ [OPENAI_PROVIDER_ID]: credential("user-123", "original") });
+		const store = new CodexCredentialSlotStore({ authPath: path, idSource: () => UUID_ONE });
+		const key = store.inspect().slots[0]?.quotaLinkKey;
+		expect(key).toMatch(/^[a-f0-9]{64}$/u);
+		replaceCanonical(path, credential("user-123", "rotated"));
+		expect(store.inspect().slots[0]?.quotaLinkKey).toBe(key);
+		await store.createAndSwitch("work");
+		replaceCanonical(path, credential("user-123", "other-slot"));
+		const slots = store.inspect().slots;
+		expect(slots.find((slot) => slot.name === "default")?.quotaLinkKey).toBe(key);
+		const workKey = slots.find((slot) => slot.name === "work")?.quotaLinkKey;
+		expect(workKey).toMatch(/^[a-f0-9]{64}$/u);
+		expect(workKey).not.toBe(key);
+		replaceCanonical(path, credential("user-456", "different-account"));
+		expect(store.inspect().slots.find((slot) => slot.name === "work")?.quotaLinkKey).not.toBe(workKey);
 	});
 
 	it("refreshes an expired active slot through Pi OAuth and persists only the refreshed credential", async () => {

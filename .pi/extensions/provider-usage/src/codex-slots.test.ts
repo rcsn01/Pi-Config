@@ -22,8 +22,8 @@ const headersB: CodexQuotaRequestHeaders = {
 	"chatgpt-account-id": "account-b",
 };
 
-function slot(id: string, name: string, active: boolean, hasCredential: boolean): CodexCredentialSlotInfo {
-	return { id, name, active, hasCredential, status: active ? "active" : hasCredential ? "saved" : "empty" };
+function slot(id: string, name: string, active: boolean, hasCredential: boolean, legacy = hasCredential): CodexCredentialSlotInfo {
+	return { id, name, active, hasCredential, hasLegacyAccountId: legacy ? true : undefined, status: active ? "active" : hasCredential ? "saved" : "empty" };
 }
 
 function inspection(slots: CodexCredentialSlotInfo[]): CodexCredentialSlotInspection {
@@ -100,6 +100,72 @@ describe("CodexSlotUsageClient", () => {
 		]);
 		expect(JSON.stringify(result)).not.toContain("SECRET_ACCESS");
 		expect(JSON.stringify(result)).not.toContain("account-a");
+	});
+
+	it("shows active and inactive ChatGPT sign-ins without resolving or probing their tokens", async () => {
+		const store = fakeStore(inspection([
+			slot("default", "default", false, false),
+			slot("saved", "saved", false, true, false),
+			slot("active", "active", true, true, false),
+			slot("legacy", "legacy", false, true),
+		]), { legacy: auth(headersA, "hash-a") });
+		const probe = vi.fn(async () => okResult("2026-08-17T12:00:00.000Z"));
+		const result = await new CodexSlotUsageClient({ store, probe }).query({ cache: "refresh" });
+		expect(store.withRequestAuth).toHaveBeenCalledExactlyOnceWith("legacy", expect.any(Function), { signal: undefined });
+		expect(probe).toHaveBeenCalledOnce();
+		expect(result.slots.map(({ result }) => result.state)).toEqual(["auth-required", "unavailable", "unavailable", "ok"]);
+		const output = formatCodexProbeResults(result);
+		expect(output).toContain("Slot: default (empty)");
+		expect(output).toContain("Slot: saved (saved)");
+		expect(output).toContain("Slot: active (active)");
+		expect(output).toContain("Slot: legacy (saved)");
+		expect(output).toContain("Quota is not available for this Pi sign-in.");
+	});
+
+	it("reads separate linked quota for each modern slot without using Pi's OAuth credentials", async () => {
+		const saved = { ...slot("saved", "saved", false, true, false), quotaLinkKey: "a".repeat(64) };
+		const active = { ...slot("active", "active", true, true, false), quotaLinkKey: "b".repeat(64) };
+		const store = fakeStore(inspection([saved, active]), {});
+		const probe = vi.fn();
+		const probeLinked = vi.fn(async (key: string) => ({
+			state: "ok" as const,
+			quota: { session: { usedPercent: key === saved.quotaLinkKey ? 80 : 40 } },
+		}));
+		const client = new CodexSlotUsageClient({ store, probe, probeLinked });
+		const result = await client.query();
+		await client.query();
+		expect(store.withRequestAuth).not.toHaveBeenCalled();
+		expect(probe).not.toHaveBeenCalled();
+		expect(probeLinked.mock.calls.map(([key]) => key)).toEqual([saved.quotaLinkKey, active.quotaLinkKey, saved.quotaLinkKey, active.quotaLinkKey]);
+		const output = formatCodexProbeResults(result);
+		expect(output).toMatch(/Slot: saved \(saved\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{4}░{16}\] 20% remaining/);
+		expect(output).toMatch(/Slot: active \(active\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{12}░{8}\] 60% remaining/);
+		expect(output).not.toContain(saved.quotaLinkKey);
+	});
+
+	it("gives each unlinked or failing slot its own safe setup hint", async () => {
+		const saved = { ...slot("saved", "saved", false, true, false), quotaLinkKey: "a".repeat(64) };
+		const active = { ...slot("active", "active", true, true, false), quotaLinkKey: "b".repeat(64) };
+		const store = fakeStore(inspection([saved, active]), {});
+		const probeLinked = vi.fn(async (key: string) => {
+			if (key === active.quotaLinkKey) throw new Error("private output");
+			return { state: "unlinked" as const };
+		});
+		const result = await new CodexSlotUsageClient({ store, probeLinked }).query();
+		const output = formatCodexProbeResults(result);
+		expect(output).toContain("No quota login linked. Run /usage codex setup saved.");
+		expect(output).toContain("sign in again via /usage codex setup active.");
+		expect(output).not.toContain("private output");
+	});
+
+	it("does not send a credential that lost its legacy account claim after inspection", async () => {
+		const store = fakeStore(inspection([slot("default", "default", true, true)]), {
+			default: auth({ Authorization: "Bearer SECRET_ACCESS" }, "hash-changed"),
+		});
+		const probe = vi.fn();
+		const result = await new CodexSlotUsageClient({ store, probe }).query();
+		expect(probe).not.toHaveBeenCalled();
+		expect(result.slots[0]?.result).toMatchObject({ state: "unavailable" });
 	});
 
 	it("implements prefer, refresh, and bypass cache policies with a stale check", async () => {

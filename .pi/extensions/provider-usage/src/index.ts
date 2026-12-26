@@ -4,6 +4,7 @@ import {
 	CodexSlotUsageClient,
 	formatCodexAuthStatus,
 	formatCodexProbeResults,
+	prepareCodexQuotaSetup,
 	type CodexSlotUsageClientLike,
 } from "./codex-slots.ts";
 import { isStale } from "./probe.ts";
@@ -69,39 +70,20 @@ export function formatOllamaProbeResult(result: UsageProbeResult): string {
 
 export function createSubscriptionUsageExtension(options: {
 		codex?: CodexSlotUsageClientLike;
-		probeOllama?: typeof probeUsage;
+			probeOllama?: typeof probeUsage;
 		inspectOllama?: typeof inspectOllamaAuth;
 		now?: () => Date;
 } = {}) {
 	return function subscriptionUsageExtension(pi: ExtensionAPI): void {
 		const now = options.now ?? (() => new Date());
-		// The current login needs only runtime metadata. Do not open or initialize
-		// the credential slot store unless a slot action is actually requested.
+		// Only initialize the slot store for commands that include Codex.
 		let codex = options.codex;
 		const codexSlots = () => codex ??= new CodexSlotUsageClient({ now });
 		const probeOllama = options.probeOllama ?? probeUsage;
 		const inspectOllama = options.inspectOllama ?? inspectOllamaAuth;
 		let latestOllama: UsageSnapshot | undefined;
 
-		const readCodex = async (
-			ctx: ExtensionCommandContext,
-			action: string,
-			captured: Date,
-		): Promise<{ ok: boolean; text: string }> => {
-			const openaiModel = ctx.modelRegistry.getAll().find((model) => model.provider === "openai");
-			if (openaiModel && ctx.modelRegistry.isUsingOAuth(openaiModel)) {
-				// SIWC tokens target api.openai.com and contain opaque auth metadata,
-				// not the account ID required by the legacy backend-api quota probe.
-				return {
-					ok: true,
-					text: [
-						"ChatGPT subscription · OpenAI",
-						"Authentication: Sign in with ChatGPT (/login openai)",
-						"Quota data is not available through this integration for the current login.",
-						"Manage usage: https://chatgpt.com/settings/usage",
-					].join("\n"),
-				};
-			}
+		const readPiSlots = async (action: string, captured: Date, signal?: AbortSignal): Promise<{ ok: boolean; text: string }> => {
 			try {
 				if (action === "auth status") {
 					const inspection = codexSlots().inspect();
@@ -112,9 +94,10 @@ export function createSubscriptionUsageExtension(options: {
 				}
 				const batch = await codexSlots().query({
 					cache: action === "probe" ? "bypass" : action === "refresh" ? "refresh" : "prefer",
-					signal: ctx.signal,
+					signal,
 				});
-				return { ok: batch.anySuccess, text: formatCodexProbeResults(batch, captured) };
+				const hasSavedWithoutQuota = batch.slots.some(({ slot }) => slot.hasCredential && !slot.hasLegacyAccountId);
+				return { ok: batch.anySuccess || hasSavedWithoutQuota, text: formatCodexProbeResults(batch, captured) };
 			} catch (error) {
 				return { ok: false, text: safeCodexError(error) };
 			}
@@ -148,13 +131,27 @@ export function createSubscriptionUsageExtension(options: {
 		};
 
 		pi.registerCommand("usage", {
-			description: "Show ChatGPT subscription status, Codex slot quota, and configured Ollama usage",
+			description: "Show ChatGPT sign-in status, Codex quota, and configured Ollama usage",
 			handler: async (rawArgs, ctx) => {
 				const { provider, action } = parseUsageArgs(rawArgs);
 				const normalized = action === "auth" ? "auth status" : action;
+				const [subcommand, slotName, extra] = normalized.split(" ");
+				if (provider === "codex" && subcommand === "setup" && !extra) {
+					try {
+						const inspection = codexSlots().inspect();
+						const setup = await prepareCodexQuotaSetup(inspection, slotName).catch(() => ({
+							ok: false,
+							text: "Could not create the Codex login launcher in ~/.codex/pi-usage-accounts/.",
+						}));
+						ctx.ui.notify(setup.text, setup.ok ? "info" : "warning");
+					} catch (error) {
+						ctx.ui.notify(safeCodexError(error), "error");
+					}
+					return;
+				}
 				if (!["", "refresh", "probe", "auth status"].includes(normalized)) {
 					ctx.ui.notify(
-						"Usage: /usage [codex|ollama] [refresh] | /usage [codex|ollama] probe | /usage [codex|ollama] auth status",
+						"Usage: /usage [codex|ollama] [refresh] | /usage [codex|ollama] probe | /usage [codex|ollama] auth status | /usage codex setup [slot]",
 						"error",
 					);
 					return;
@@ -164,7 +161,7 @@ export function createSubscriptionUsageExtension(options: {
 				const includeOllama = provider === "ollama" || (provider === "both" && ollamaStatus?.state !== "missing");
 				if (ollamaStatus?.state === "missing") latestOllama = undefined;
 				const requests: Array<Promise<{ ok: boolean; text: string }>> = [];
-				if (provider !== "ollama") requests.push(readCodex(ctx, normalized, captured));
+				if (provider !== "ollama") requests.push(readPiSlots(normalized, captured, ctx.signal));
 				if (includeOllama) {
 					requests.push(readOllama(ctx, normalized, captured, ollamaStatus).then((result) => ({
 						...result,

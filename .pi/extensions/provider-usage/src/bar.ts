@@ -8,7 +8,7 @@ export const BAR_WIDTH = 20;
 const FILLED = "█";
 const EMPTY = "░";
 
-export function usageBar(usedPercent: number, width = BAR_WIDTH): string {
-	const filled = Math.min(width, Math.max(0, Math.round(usedPercent / (100 / width))));
+export function usageBar(percent: number, width = BAR_WIDTH): string {
+	const filled = Math.min(width, Math.max(0, Math.round(percent / (100 / width))));
 	return `[${FILLED.repeat(filled)}${EMPTY.repeat(width - filled)}]`;
 }

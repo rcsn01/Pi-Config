@@ -57,6 +57,10 @@ export interface CodexCredentialSlotInfo {
 	name: string;
 	active: boolean;
 	hasCredential: boolean;
+	/** Whether the saved token has the account claim the legacy quota endpoint requires. */
+	hasLegacyAccountId?: true;
+	/** Local quota linkage key, scoped to this slot and saved OAuth identity. */
+	quotaLinkKey?: string;
 	status: CodexCredentialSlotStatus;
 }
 
@@ -410,14 +414,20 @@ function inspectionFrom(data: AuthDocument, state: SlotState | undefined, raw: s
 
 	const slots = effectiveState.slots.map((slot): CodexCredentialSlotInfo => {
 		const isActive = slot.id === effectiveState.activeSlotId;
-		const hasCredential = isActive
-			? data[OPENAI_PROVIDER_ID] !== undefined
-			: data[slotProviderId(slot.id)] !== undefined;
+		const credential = data[isActive ? OPENAI_PROVIDER_ID : slotProviderId(slot.id)];
+		const hasCredential = credential !== undefined;
+		const hasLegacyAccountId = credential?.type === "oauth" && accountIdFromAccessToken(credential.access) !== undefined;
+		const claims = credential?.type === "oauth" && !hasLegacyAccountId ? jwtPayload(credential.access) : undefined;
+		const quotaLinkKey = typeof claims?.sub === "string" && claims.sub && typeof claims.client_id === "string" && claims.client_id
+			? cacheIdentityFor(JSON.stringify([slot.id, claims.iss, claims.client_id, claims.sub]))
+			: undefined;
 		return {
 			id: slot.id,
 			name: slot.name,
 			active: isActive,
 			hasCredential,
+			...(hasLegacyAccountId ? { hasLegacyAccountId: true } : {}),
+			...(quotaLinkKey ? { quotaLinkKey } : {}),
 			status: isActive ? "active" : hasCredential ? "saved" : "empty",
 		};
 	});
