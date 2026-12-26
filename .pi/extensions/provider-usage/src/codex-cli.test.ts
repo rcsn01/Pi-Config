@@ -20,20 +20,20 @@ describe("Codex app-server quota", () => {
 		});
 		expect(quota).toEqual({ session: { usedPercent: 35, resetsAt: "2026-12-26T13:00:00.000Z" }, weekly: { usedPercent: 20 } });
 		const text = formatCodexCliQuota(quota!, now);
-		expect(text).toContain(`5-hour session limit: [${"█".repeat(13)}${"░".repeat(7)}] 65% remaining · resets in 1h on ${new Date(reset * 1000).getDate()} Dec`);
-		expect(text).toMatch(/Weekly limit: \[█{16}░{4}\] 80% remaining/);
+		expect(text).toContain(`5-hour session limit: [${"█".repeat(7)}${"░".repeat(13)}] 35% used · resets in 1h on ${new Date(reset * 1000).getDate()} Dec`);
+		expect(text).toMatch(/Weekly limit: \[█{4}░{16}\] 20% used/);
 	});
 
-	it("shows only a weekly limit when there is no five-hour window, and caps overages at zero remaining", () => {
+	it("shows only a weekly limit when there is no five-hour window, and fills the bar when usage exceeds the limit", () => {
 		const quota = normalizeCodexCliQuota({ rateLimits: { primary: window(110, 10_080, 1), secondary: window(50, 1440) } });
 		const text = formatCodexCliQuota(quota!, new Date("2026-12-26T12:00:00Z"));
-		expect(text).toMatch(/Weekly limit: \[░{20}\] 0% remaining/);
+		expect(text).toMatch(/Weekly limit: \[█{20}\] 110% used/);
 		expect(text).not.toMatch(/5-hour|resets in/);
 	});
 
-	it("shows a full bar when none of the allowance has been used", () => {
+	it("shows an empty bar when none of the allowance has been used", () => {
 		const text = formatCodexCliQuota({ session: { usedPercent: 0 } }, new Date());
-		expect(text).toMatch(/5-hour session limit: \[█{20}\] 100% remaining/);
+		expect(text).toMatch(/5-hour session limit: \[░{20}\] 0% used/);
 	});
 
 	it.each([

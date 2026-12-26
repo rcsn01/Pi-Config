@@ -160,7 +160,7 @@ describe("/usage (unified)", () => {
 		expect(text).toContain("saved-account (saved)");
 		expect(text).toContain("active-account (active)");
 		expect(text).not.toContain("Codex CLI account");
-		expect(text).not.toContain("% remaining");
+		expect(text).not.toContain("% used");
 		if (args.includes("auth")) {
 			expect(h.codex.inspect).toHaveBeenCalledOnce();
 			expect(h.codexQuery).not.toHaveBeenCalled();
@@ -216,8 +216,8 @@ describe("/usage (unified)", () => {
 		const h = harness({ chatgptSlots: true, codexBatch: batch });
 		await h.command.handler("", h.ctx);
 		const [text, level] = h.notify.mock.calls[0];
-		expect(text).toMatch(/Slot: saved-account \(saved\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{17}░{3}\] 84% remaining/);
-		expect(text).toMatch(/Slot: active-account \(active\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{6}░{14}\] 30% remaining/);
+		expect(text).toMatch(/Slot: saved-account \(saved\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{3}░{17}\] 16% used/);
+		expect(text).toMatch(/Slot: active-account \(active\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{14}░{6}\] 70% used/);
 		expect(text).toContain("Ollama Cloud");
 		expect(level).toBe("info");
 	});

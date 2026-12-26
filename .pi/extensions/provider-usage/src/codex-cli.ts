@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createLineReader, terminateChildProcess } from "../../_shared/child-process.ts";
-import { usageBar } from "./bar.ts";
+import { usageRow } from "./card.ts";
 import { resetsInText } from "./countdown.ts";
 import { record } from "./probe.ts";
 import { getLimitsDuration } from "./quota.ts";
@@ -68,9 +68,8 @@ export function normalizeCodexCliQuota(payload: unknown): CodexCliQuota | undefi
 
 export function formatCodexCliQuota(quota: CodexCliQuota, now: Date): string {
 	const row = (label: string, window: QuotaWindow): string => {
-		const remaining = Math.max(0, 100 - window.usedPercent);
 		const reset = window.resetsAt ? new Date(window.resetsAt) : undefined;
-		return `${label}: ${usageBar(remaining)} ${Math.round(remaining)}% remaining${reset && reset > now ? ` · ${resetsInText(reset, now)}` : ""}`;
+		return usageRow(label, window.usedPercent, reset && reset > now ? resetsInText(reset, now) : undefined);
 	};
 	return [
 		"Source: Codex login linked to this slot",

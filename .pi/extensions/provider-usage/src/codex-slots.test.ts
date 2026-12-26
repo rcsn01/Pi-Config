@@ -138,8 +138,8 @@ describe("CodexSlotUsageClient", () => {
 		expect(probe).not.toHaveBeenCalled();
 		expect(probeLinked.mock.calls.map(([key]) => key)).toEqual([saved.quotaLinkKey, active.quotaLinkKey, saved.quotaLinkKey, active.quotaLinkKey]);
 		const output = formatCodexProbeResults(result);
-		expect(output).toMatch(/Slot: saved \(saved\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{4}░{16}\] 20% remaining/);
-		expect(output).toMatch(/Slot: active \(active\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{12}░{8}\] 60% remaining/);
+		expect(output).toMatch(/Slot: saved \(saved\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{16}░{4}\] 80% used/);
+		expect(output).toMatch(/Slot: active \(active\)\nSource: Codex login linked to this slot\n5-hour session limit: \[█{8}░{12}\] 40% used/);
 		expect(output).not.toContain(saved.quotaLinkKey);
 	});
 

@@ -2,7 +2,7 @@
 
 A minimal extension that shows your usage limits in one place through `/usage`:
 
-- **ChatGPT Codex** lists every Pi slot and shows remaining quota and reset times for slots with a linked Codex sign-in. Legacy Pi Codex slots use the quota check behind Codex's `/status` card.
+- **ChatGPT Codex** lists every Pi slot and shows usage and reset times for slots with a linked Codex sign-in. Legacy Pi Codex slots use the quota check behind Codex's `/status` card.
 - **Ollama Cloud** uses `GET https://ollama.com/api/balance`, signed with the Ed25519 key the Ollama app keeps at `~/.ollama/id_ed25519`. Session and weekly remaining percentages are converted to usage percentages; reset countdowns use the API's exact UTC timestamps. `/api/usage` is request-count history, not the quota source.
 
 See the [official balance contract](https://docs.ollama.com/api/balance). Plans with session and weekly quotas return `included.session` and `included.weekly`, each with `remaining_percent` and `resets_at`. Credit-based plans return a different balance shape and are not supported by this session/weekly display. Purchased balances, request history, and account identifiers are not retained.
@@ -51,8 +51,8 @@ With one linked login and one unlinked login, the output can look like this:
 ```text
 ChatGPT Codex · Slot: personal (active)
 Source: Codex login linked to this slot
-5-hour session limit: [█████████████████░░░] 84% remaining · resets in 5h on 17 Aug
-Weekly limit: [████████░░░░░░░░░░░░] 42% remaining · resets in 7d 4h on 24 Aug
+5-hour session limit: [███░░░░░░░░░░░░░░░░░] 16% used · resets in 5h on 17 Aug
+Weekly limit: [████████████░░░░░░░░] 58% used · resets in 7d 4h on 24 Aug
 
 ChatGPT Codex · Slot: work (saved)
 Codex usage: unavailable
@@ -78,7 +78,8 @@ Weekly usage: [█░░░░░░░░░░░░░░░░░░░] 3% 
 ```
 
 Usage bars use 20 boxes (5% each): solid boxes (`█`) for the filled share
-and light-shade boxes (`░`) for the empty track. Linked Codex bars show the share remaining. Ollama and legacy Codex bars show the share used. Every reset label follows
+and light-shade boxes (`░`) for the empty track. All bars show the share used.
+Every reset label follows
 the same `resets in X on <date>` style (`countdown.ts`): compact web-UI-style
 countdowns (`40m`, `2h 45m`, `6d 12h`) plus the reset date (`24 Aug`), with
 the instants coming from Codex's `resetsAt` and Ollama's `resets_at`.
