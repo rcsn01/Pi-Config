@@ -122,6 +122,7 @@ export interface CacheExpiry {
 	touchedAt: number;
 	ttlMs: number;
 	retention: CacheRetention;
+	estimated?: true;
 }
 
 /**
@@ -129,15 +130,19 @@ export interface CacheExpiry {
  * plus the lifetime of its tier. A write the provider reports as 5-minute
  * (for example the last request before session-long-cache loaded) keeps the
  * 5-minute lifetime; otherwise the main agent's current retention applies.
+ * Display callers may supply an estimate when no lifetime is declared.
  */
 export function mainAgentCacheExpiry(
 	entries: readonly SessionEntry[],
 	model: CacheModel,
 	env: NodeJS.ProcessEnv = process.env,
+	estimatedTtlMs?: number,
 ): CacheExpiry | undefined {
 	const touch = lastCacheTouch(entries, model);
 	if (!touch) return undefined;
 	const retention = touch.written ?? mainAgentCacheRetention(model, env);
 	const ttlMs = promptCacheTtlMs(model, retention);
-	return ttlMs === undefined ? undefined : { touchedAt: touch.at, ttlMs, retention };
+	if (ttlMs !== undefined) return { touchedAt: touch.at, ttlMs, retention };
+	if (estimatedTtlMs !== undefined) return { touchedAt: touch.at, ttlMs: estimatedTtlMs, retention, estimated: true };
+	return undefined;
 }

@@ -130,6 +130,10 @@ Pi's own idle cache warming runs first, so this happens only when the cache woul
 
 To turn it off, set `"sessionCompaction": { "expiryCompaction": false }` in `.pi/settings.json`.
 
+## Footer cache countdown
+
+The footer starts a countdown after Pi records a prompt cache read or write for the current model. When OpenAI or legacy Codex does not declare a lifetime, `~` marks the countdown as an estimate. It uses 30 minutes for OpenAI Responses models with explicit cache support and a conservative 5 minutes for older OpenAI Responses models and legacy Codex. The estimate affects only the display, not caching or automatic compaction.
+
 ## One-hour prompt cache for the main agent
 
 Anthropic keeps a prompt cache for 5 minutes unless a request asks for 1 hour. Pi's only switch for this, `PI_CACHE_RETENTION=long`, changes every request in the process. The `session-long-cache` extension asks for 1 hour on the main agent's Anthropic requests only. Subagents, the Guardian and the advisor keep 5 minutes.

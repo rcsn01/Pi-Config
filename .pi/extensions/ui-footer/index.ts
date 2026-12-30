@@ -17,16 +17,30 @@ function formatContextBar(percent: number): string {
 
 type CacheTimer = { label: string; remainingMs: number };
 
-/** Countdown until the prompt cache of the current model expires; undefined when nothing is cached. */
+function openAICacheEstimateMs(model: NonNullable<ExtensionContext["model"]>): number | undefined {
+	// https://developers.openai.com/api/docs/guides/prompt-caching#cache-lifetime
+	// Responses models with explicit caching default to 30 minutes. Older in-memory
+	// caches typically last 5–10 minutes; use the low end when the tier is unknown.
+	if (model.provider === "openai" && model.api === "openai-responses") {
+		const compat = model.compat;
+		const explicit = compat && "supportsExplicitPromptCacheMode" in compat && compat.supportsExplicitPromptCacheMode === true;
+		return (explicit ? 30 : 5) * 60_000;
+	}
+	// Legacy Codex does not report its retention tier either.
+	if (model.provider === "openai-codex" && model.api === "openai-codex-responses") return 5 * 60_000;
+	return undefined;
+}
+
+/** Countdown for the current model; undefined until a cache read or write is reported. */
 function cacheTimer(ctx: ExtensionContext, now: number): CacheTimer | undefined {
 	if (!ctx.model) return undefined;
-	const expiry = mainAgentCacheExpiry(ctx.sessionManager.getEntries(), ctx.model);
+	const expiry = mainAgentCacheExpiry(ctx.sessionManager.getEntries(), ctx.model, undefined, openAICacheEstimateMs(ctx.model));
 	if (!expiry) return undefined;
 	const remainingMs = expiry.touchedAt + expiry.ttlMs - now;
-	return {
-		remainingMs,
-		label: remainingMs > 0 ? `cache ${formatRemaining(remainingMs)}` : "cache expired",
-	};
+	const label = remainingMs > 0
+		? `cache ${expiry.estimated ? "~" : ""}${formatRemaining(remainingMs)}`
+		: expiry.estimated ? "cache estimate elapsed" : "cache expired";
+	return { remainingMs, label };
 }
 
 function sanitizeStatusText(text: string): string {

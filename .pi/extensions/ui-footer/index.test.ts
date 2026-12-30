@@ -277,6 +277,29 @@ describe("stats line", () => {
 		expect(line).toContain("░░░░░░░░░░ cache 4:32");
 	});
 
+	it.each([
+		["openai", "openai-responses", "gpt-6.2-sol", true, "29:32"],
+		["openai", "openai-responses", "gpt-5.5", false, "4:32"],
+		["openai-codex", "openai-codex-responses", "gpt-5.6-sol", false, "4:32"],
+	])("estimates cache expiry for %s/%s/%s without TTL metadata", (provider, api, id, supportsExplicitPromptCacheMode, remaining) => {
+		const activeModel = { id, provider, api, contextWindow: 1000, reasoning: true, compat: { supportsExplicitPromptCacheMode } };
+		const touch = { provider, model: id };
+		const hit = assistant(now - 28_000, { cacheRead: 1024, cacheWrite: 0 }, touch);
+		const miss = assistant(now - 1000, { cacheRead: 0, cacheWrite: 0, input: 2048 }, touch);
+		expect(statsLine({ model: activeModel, entries: [hit, miss] })).toContain(`cache ~${remaining}`);
+		expect(statsLine({ model: activeModel, entries: [miss] })).not.toContain("cache");
+	});
+
+	it("prefers the declared TTL and distinguishes elapsed estimates from confirmed expiry", () => {
+		const activeModel = { id: "gpt-5.5", provider: "openai", api: "openai-responses", contextWindow: 1000 };
+		const hit = assistant(now - 301_000, { cacheRead: 1024 }, { provider: "openai", model: activeModel.id });
+		expect(statsLine({ model: { ...activeModel, promptCache: { short: 600, long: 600 } }, entries: [hit] }))
+			.toContain("cache 4:59");
+		expect(statsLine({ model: activeModel, entries: [hit] })).toContain("cache estimate elapsed");
+		expect(statsLine({ model: { ...activeModel, provider: "proxy" }, entries: [{ ...hit, message: { ...hit.message, provider: "proxy" } }] }))
+			.not.toContain("cache");
+	});
+
 	it("counts cache-warming refreshes as cache touches", () => {
 		const line = statsLine({
 			entries: [
