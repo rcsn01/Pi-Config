@@ -10,12 +10,13 @@ export function runWithGuardianObservation<T>(source: ObservabilitySource | unde
 
 type WithoutSource<T> = T extends unknown ? Omit<T, "source"> : never;
 
+export function publishGuardianObservation(event: WithoutSource<ObservabilityEvent>): void {
+	const source = invocation.getStore();
+	if (source) getObservabilityService().publish({ ...event, source } as ObservabilityEvent);
+}
+
 export function guardianObserverExtension(pi: ExtensionAPI): void {
-	const observability = getObservabilityService();
-	const publish = (event: WithoutSource<ObservabilityEvent>) => {
-		const source = invocation.getStore();
-		if (source) observability.publish({ ...event, source } as Parameters<typeof observability.publish>[0]);
-	};
+	const publish = publishGuardianObservation;
 
 	pi.on("agent_start", () => publish({ type: "agent_start" }));
 	pi.on("turn_start", (event) => publish({ type: "turn_start", turnIndex: event.turnIndex, at: event.timestamp }));

@@ -9,17 +9,5 @@ export async function runGuardianReview(
 	settings: GuardianSettings | undefined,
 	request: GuardianReviewRequest,
 ): Promise<GuardianReviewResult> {
-	const nativeProvider = settings && typeof ctx.modelRegistry?.getRegisteredNativeProvider === "function"
-		? ctx.modelRegistry.getRegisteredNativeProvider(settings.provider)
-		: undefined;
-	const providerConfig = settings && typeof ctx.modelRegistry?.getRegisteredProviderConfig === "function"
-		? ctx.modelRegistry.getRegisteredProviderConfig(settings.provider)
-		: undefined;
-	const providerRegistration = nativeProvider || providerConfig
-		? { native: nativeProvider, config: providerConfig }
-		: undefined;
-	return runAutoReviewer(request, {
-		settings,
-		...(providerRegistration ? { providerRegistration } : {}),
-	});
+	return runAutoReviewer(request, { settings, host: ctx });
 }

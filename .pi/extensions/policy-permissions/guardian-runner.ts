@@ -1,67 +1,32 @@
 /**
- * Guardian execution: loading and resolving the guardian definition file,
- * constructing the isolated in-process AgentSession, serializing reviews, the
- * unabortable-timeout unavailability latch, timeout/abort, usage and model
- * attribution, and observability. The verdict protocol (task composition,
- * response interpretation, authorization decision) is owned by
- * guardian-verdict.ts.
- *
- * Why in-process (instead of a `pi --mode json` subprocess): the subprocess
- * paid process-spawn + full pi startup (config, extensions, model init) on
- * every reviewed command, which dominated the timeout misses. An in-process
- * AgentSession shares the running process, the model runtime, and the provider
- * connection — only the LLM call itself is paid per review.
- *
- * The guardian session is deliberately isolated from the main chat, matching
- * the old subprocess flags:
- *   - SessionManager.inMemory() → no session file, no shared history
- *   - tools: [guardian_classification] → only the structured classification tool is available
- *   - noTools: "all"                  → no repository or built-in tools are available
- *   - noExtensions / noSkills         → no extension recursion, no skill overhead
- *   - systemPromptOverride     → guardian.md is the complete system prompt
- *   - agentsFilesOverride      → project context cannot influence decisions
- *
- * A fresh in-memory session is created for every review so authorization and
- * verdict context cannot bleed between actions. The expensive ModelRuntime is
- * created lazily and reused, so model catalog/auth initialization still happens
- * only once.
+ * Guardian uses the host's live model catalog and authenticated provider stream.
+ * Each review sends a fresh prompt plus evidence and can only return a verdict;
+ * it never executes a tool or sees the host's tool set, extensions, or session.
  */
-import type { Usage } from "@earendil-works/pi-ai";
-import {
-	createAgentSession,
-	type AgentSession,
-	type CreateAgentSessionOptions,
-	DefaultResourceLoader,
-	type ModelRegistry,
-	type ToolDefinition,
-	getAgentDir,
-	ModelRuntime,
-	parseFrontmatter,
-	SessionManager,
-} from "@earendil-works/pi-coding-agent";
+import { clampThinkingLevel, type Api, type AssistantMessage, type Model, type Usage } from "@earendil-works/pi-ai";
+import { type ExtensionContext, parseFrontmatter, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getObservabilityService, type ObservabilitySource } from "../_shared/observability.ts";
 import { ModelReferenceError, resolveModelReference, type RefreshableModelLookup } from "../_shared/model-reference.ts";
-import { readDefaultProvider } from "../_shared/pi-defaults.ts";
 import {
 	composeGuardianTask,
-	GUARDIAN_CLASSIFICATION_TOOL_NAME,
 	guardianClassificationToolContract,
 	settleGuardianResponse,
+	type GuardianTranscriptMessage,
 } from "./guardian-verdict.ts";
-import { guardianCacheExtension } from "./guardian-cache.ts";
-import { guardianObserverExtension, runWithGuardianObservation } from "./guardian-observer.ts";
+import { withoutEvidenceCaching } from "./guardian-cache.ts";
+import { publishGuardianObservation, runWithGuardianObservation } from "./guardian-observer.ts";
 import type { GuardianSettings } from "./guardian-settings.ts";
 import type { GuardianReviewRequest } from "./guardian-evidence.ts";
 import type { ApprovalResult } from "./policy-types.ts";
 
-type AnyModel = NonNullable<CreateAgentSessionOptions["model"]>;
+type GuardianHost = Pick<ExtensionContext, "cwd" | "model" | "modelRegistry">;
 
-/** Time budget for a single guardian review, matching the old subprocess timeout. */
 const GUARDIAN_TIMEOUT_MS = 30_000;
+const GUARDIAN_ABORT_GRACE_MS = 1_000;
 
 export interface GuardianDefinition {
 	systemPrompt: string;
@@ -77,24 +42,15 @@ export interface GuardianReviewResult extends ApprovalResult {
 export interface RunAutoReviewerOptions {
 	/** Profile-scoped override. When absent, guardian.md and Pi defaults apply. */
 	settings?: GuardianSettings;
-	/** Dynamic provider registrations copied from the owning Pi runtime. */
-	providerRegistration?: {
-		native?: ReturnType<ModelRegistry["getRegisteredNativeProvider"]>;
-		config?: ReturnType<ModelRegistry["getRegisteredProviderConfig"]>;
-	};
-	/**
-	 * Test seam: build the prompt session directly instead of constructing the
-	 * isolated in-process AgentSession. Production callers leave it unset.
-	 */
+	/** The owning session supplies the live model registry, not its conversation. */
+	host?: GuardianHost;
+	/** Test seam for review lifecycle and timeout coverage. */
 	sessionFactory?: (definition: GuardianDefinition, options: RunAutoReviewerOptions) => Promise<GuardianPromptSession>;
 	/** Time budget override for a single review; defaults to GUARDIAN_TIMEOUT_MS. */
 	timeoutMs?: number;
 }
 
-/**
- * Minimal prompt-session surface a review needs. The production AgentSession
- * satisfies it structurally; tests supply lightweight fakes.
- */
+/** One isolated review invocation. */
 export interface GuardianPromptSession {
 	prompt(task: string): Promise<unknown>;
 	abort(): Promise<void>;
@@ -103,7 +59,7 @@ export interface GuardianPromptSession {
 	readonly model?: { provider: string; id: string };
 }
 
-type GuardianMessage = AgentSession["messages"][number];
+type GuardianMessage = GuardianTranscriptMessage & { usage?: Usage };
 
 /** Aggregate usage from assistant messages emitted by one guardian request. */
 export function collectGuardianUsage(messages: readonly GuardianMessage[], startIndex = 0): Usage | undefined {
@@ -166,20 +122,8 @@ export function parseGuardianDefinition(content: string): GuardianDefinition {
 	};
 }
 
-const guardianClassificationTool: ToolDefinition = {
-	...guardianClassificationToolContract,
-	async execute() {
-		return {
-			content: [{ type: "text", text: "Classification recorded." }],
-			details: undefined,
-			terminate: true,
-		};
-	},
-};
+// ── Review serialization ─────────────────────────────────────────────
 
-// ── In-process guardian session ───────────────────────────────────────
-
-let runtimePromise: Promise<ModelRuntime> | undefined;
 let guardianReviewTail: Promise<void> = Promise.resolve();
 let guardianUnavailableReason: string | undefined;
 
@@ -200,31 +144,17 @@ export function disposeAutoReviewer(): Promise<void> {
 	return withGuardianReviewLock(async () => {});
 }
 
-function getRuntime(): Promise<ModelRuntime> {
-	runtimePromise ??= ModelRuntime.create();
-	return runtimePromise;
-}
-
-/**
- * Resolve a guardian.md `model:` frontmatter spec ("provider/id" or a bare id
- * that falls back to the configured default provider) through the shared
- * model-reference module. An empty spec means "use the settings default
- * model" — handled by createAgentSession itself.
- *
- * The ModelRuntime is adapted to the shared lookup face inline: it has no
- * refresh and no scoped-models concept, so both stay absent and the
- * scoped-models invariant is not applicable to the guardian session.
- * @internal test seam: exported so the empty-provider tightening is pinnable.
- */
-export async function resolveGuardianModel(spec: string, runtime: ModelRuntime): Promise<AnyModel> {
-	const lookup: RefreshableModelLookup = {
-		modelRegistry: { find: (provider, modelId) => runtime.getModel(provider, modelId) },
-	};
+/** An explicit Guardian model need not be in the main agent's model scope. */
+export async function resolveGuardianModel(
+	spec: string,
+	modelRegistry: RefreshableModelLookup["modelRegistry"],
+	defaultProvider?: string,
+): Promise<Model<Api>> {
 	try {
-		return await resolveModelReference(lookup, spec, {
+		return await resolveModelReference({ modelRegistry }, spec, {
 			allowBareId: true,
-			bareIdFallback: () => readDefaultProvider(getAgentDir()),
-		}) as AnyModel;
+			bareIdFallback: () => defaultProvider,
+		});
 	} catch (error) {
 		if (!(error instanceof ModelReferenceError)) throw error;
 		if (error.reason === "no-provider") {
@@ -242,62 +172,67 @@ async function getGuardianSession(
 	options: RunAutoReviewerOptions,
 ): Promise<GuardianPromptSession> {
 	if (options.sessionFactory) return options.sessionFactory(definition, options);
-	return createGuardianSession(definition, options);
-}
-
-async function createGuardianSession(
-	definition: GuardianDefinition,
-	options: RunAutoReviewerOptions,
-): Promise<AgentSession> {
-	const { settings, providerRegistration } = options;
-	const loader = new DefaultResourceLoader({
-		cwd: process.cwd(),
-		agentDir: getAgentDir(),
-		noExtensions: true,
-		noSkills: true,
-		extensionFactories: [
-			// First, so the observer records the payload that is sent.
-			{ name: "guardian-cache", factory: guardianCacheExtension, hidden: true },
-			{ name: "guardian-analysis-observer", factory: guardianObserverExtension, hidden: true },
-		],
-		systemPromptOverride: () => definition.systemPrompt,
-		appendSystemPromptOverride: () => [],
-		agentsFilesOverride: () => ({ agentsFiles: [] }),
-	});
-	await loader.reload();
-
-	const runtime = await getRuntime();
-	if (settings && providerRegistration?.native) {
-		runtime.registerNativeProvider(providerRegistration.native);
-	}
-	if (settings && providerRegistration?.config) {
-		runtime.registerProvider(settings.provider, providerRegistration.config);
-	}
-	const configuredModel = settings
-		? await resolveGuardianModel(`${settings.provider}/${settings.modelId}`, runtime)
-		: definition.model
-			? await resolveGuardianModel(definition.model, runtime)
-			: undefined;
-	if (configuredModel && settings && settings.contextWindow > configuredModel.contextWindow) {
+	const { host, settings } = options;
+	if (!host) throw new Error("the host model registry is unavailable");
+	const { modelRegistry } = host;
+	const piSettings = SettingsManager.create(host.cwd);
+	const defaultProvider = piSettings.getDefaultProvider();
+	const defaultModelId = piSettings.getDefaultModel();
+	const spec = settings ? `${settings.provider}/${settings.modelId}` : definition.model;
+	const available = spec ? [] : modelRegistry.getAvailable();
+	const selected = spec
+		? await resolveGuardianModel(spec, modelRegistry, defaultProvider)
+		: available.find((model) => model.provider === defaultProvider && model.id === defaultModelId)
+			?? host.model ?? available[0];
+	if (!selected) throw new Error("no Guardian model is available");
+	if (settings && settings.contextWindow > selected.contextWindow) {
 		throw new Error(
-			`guardian context window ${settings.contextWindow} exceeds the catalogue maximum of ${configuredModel.contextWindow}`,
+			`guardian context window ${settings.contextWindow} exceeds the catalogue maximum of ${selected.contextWindow}`,
 		);
 	}
-	const model = configuredModel && settings && configuredModel.contextWindow !== settings.contextWindow
-		? { ...configuredModel, contextWindow: settings.contextWindow }
-		: configuredModel;
-	const { session } = await createAgentSession({
-		cwd: process.cwd(),
-		resourceLoader: loader,
-		sessionManager: SessionManager.inMemory(),
-		noTools: "all",
-		tools: [GUARDIAN_CLASSIFICATION_TOOL_NAME],
-		customTools: [guardianClassificationTool],
-		modelRuntime: runtime,
-		...(model ? { model } : {}),
-		...(settings ? { thinkingLevel: settings.thinkingLevel } : {}),
-	});
-	return session;
+	const model = settings ? { ...selected, contextWindow: settings.contextWindow } : selected;
+	const reasoning = clampThinkingLevel(model, settings?.thinkingLevel
+		?? piSettings.getModelThinkingLevel(model.provider, model.id)
+		?? piSettings.getDefaultThinkingLevel() ?? "medium");
+	const controller = new AbortController();
+	const messages: AssistantMessage[] = [];
+	let pending: Promise<void> | undefined;
+	return {
+		model,
+		messages,
+		prompt(task) {
+			publishGuardianObservation({ type: "agent_start" });
+			publishGuardianObservation({ type: "turn_start", turnIndex: 0, at: Date.now() });
+			pending = modelRegistry.streamSimple(model, {
+				systemPrompt: definition.systemPrompt,
+				messages: [{ role: "user", content: task, timestamp: Date.now() }],
+				tools: [guardianClassificationToolContract],
+			}, {
+				signal: controller.signal,
+				sessionId: randomUUID(),
+				transport: piSettings.getTransport(),
+				thinkingBudgets: piSettings.getThinkingBudgets(),
+				...piSettings.getProviderRetrySettings(),
+				websocketConnectTimeoutMs: piSettings.getWebSocketConnectTimeoutMs(),
+				reasoning: reasoning === "off" ? undefined : reasoning,
+				onPayload(payload, requestModel) {
+					const uncached = withoutEvidenceCaching(payload);
+					publishGuardianObservation({ type: "request", provider: requestModel.provider,
+						api: requestModel.api, model: requestModel.id, payload: uncached ?? payload });
+					return uncached;
+				},
+				onResponse: ({ status }) => publishGuardianObservation({ type: "response", status }),
+			}).result().then((message) => {
+				messages.push(message);
+				publishGuardianObservation({ type: "assistant", message });
+			});
+			return pending;
+		},
+		async abort() {
+			controller.abort();
+			if (pending) await withTimeout(pending.catch(() => {}), GUARDIAN_ABORT_GRACE_MS);
+		},
+	};
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -318,7 +253,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /**
  * Run the guardian LLM in-process to evaluate an action.
- * On timeout, subprocess failure, or an unparseable/absent response the result
+ * On timeout, provider failure, or an unparseable/absent response the result
  * is denied (fail closed), while any usage emitted by that request is retained.
  */
 export async function runAutoReviewer(

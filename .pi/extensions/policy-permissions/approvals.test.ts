@@ -16,7 +16,7 @@ const usage = {
 };
 
 describe("Guardian review adapter", () => {
-	it("runs with profile settings and native provider registration", async () => {
+	it("passes profile settings and the owning session's registry", async () => {
 		mocked.runAutoReviewer.mockResolvedValue({
 			allowed: true,
 			reason: "safe",
@@ -29,13 +29,7 @@ describe("Guardian review adapter", () => {
 			thinkingLevel: "high" as const,
 			contextWindow: 256_000,
 		};
-		const native = { id: "native" };
-		const ctx = {
-			modelRegistry: {
-				getRegisteredNativeProvider: vi.fn(() => native),
-				getRegisteredProviderConfig: vi.fn(),
-			},
-		} as any;
+		const ctx = { modelRegistry: { find: vi.fn(), streamSimple: vi.fn() } } as any;
 
 		const request: GuardianReviewRequest = {
 			conversation: { messages: [], askUserInteractions: [] },
@@ -56,19 +50,14 @@ describe("Guardian review adapter", () => {
 		});
 		expect(mocked.runAutoReviewer).toHaveBeenCalledWith(request, {
 			settings,
-			providerRegistration: { native, config: undefined },
+			host: ctx,
 		});
 		expect(mocked.runAutoReviewer.mock.calls[0]?.[0]).toBe(request);
 	});
 
-	it("runs without provider registration when none is available", async () => {
+	it("also uses the owning session's registry without a profile override", async () => {
 		mocked.runAutoReviewer.mockResolvedValue({ allowed: false, reason: "unsafe" });
-		const ctx = {
-			modelRegistry: {
-				getRegisteredNativeProvider: vi.fn(),
-				getRegisteredProviderConfig: vi.fn(),
-			},
-		} as any;
+		const ctx = { modelRegistry: { find: vi.fn(), streamSimple: vi.fn() } } as any;
 		const request: GuardianReviewRequest = {
 			conversation: { messages: [], askUserInteractions: [] },
 			action: {
@@ -80,6 +69,6 @@ describe("Guardian review adapter", () => {
 		};
 		expect(await runGuardianReview(ctx, undefined, request))
 			.toEqual({ allowed: false, reason: "unsafe" });
-		expect(mocked.runAutoReviewer).toHaveBeenCalledWith(request, { settings: undefined });
+		expect(mocked.runAutoReviewer).toHaveBeenCalledWith(request, { settings: undefined, host: ctx });
 	});
 });
