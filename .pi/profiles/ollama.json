@@ -3,15 +3,15 @@
     "profiles": {
       "normal": {
         "provider": "ollama-cloud",
-        "modelId": "glm-5.3",
+        "modelId": "deepseek-v4.1-flash:1214",
         "thinkingLevel": "max",
-        "contextWindow": 393216
+        "contextWindow": 524288
       },
       "plan": {
         "provider": "ollama-cloud",
-        "modelId": "glm-5.3",
+        "modelId": "deepseek-v4.1-flash:1214",
         "thinkingLevel": "max",
-        "contextWindow": 262144
+        "contextWindow": 524288
       }
     }
   },
@@ -21,29 +21,23 @@
   },
   "subagents": {
     "maxConcurrency": 4,
-    "defaultModel": "ollama-cloud/glm-5.3-flash",
+    "defaultModel": "ollama-cloud/deepseek-v4.1-flash:1214",
     "agentModels": {},
     "defaultThinkingLevel": "max",
     "agentThinkingLevels": {},
-    "defaultContextWindow": 256000,
-    "agentContextWindows": {
-      "default": 256000,
-      "explorer": 256000,
-      "worker": 256000,
-      "researcher": 256000,
-      "judge": 256000
-    }
+    "defaultContextWindow": 524288,
+    "agentContextWindows": {}
   },
   "advisor": {
     "enabled": false,
-    "model": "ollama-cloud/glm-5.3",
+    "model": "ollama-cloud/deepseek-v4.1-flash:1214",
     "thinkingLevel": "max",
     "maxTokens": 32768
   },
   "guardian": {
     "provider": "ollama-cloud",
-    "modelId": "glm-5.3-flash",
-    "thinkingLevel": "high",
-    "contextWindow": 262144
+    "modelId": "deepseek-v4.1-flash:1214",
+    "thinkingLevel": "max",
+    "contextWindow": 524288
   }
 }
